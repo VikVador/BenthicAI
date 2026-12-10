@@ -93,7 +93,7 @@ class Plotter:
     def field(self, period: str, name: str) -> np.ndarray:
         return self.maps[period][name].values.astype(float)
 
-    def geography(self, ax, left, bottom, extent=EXTENT, size=8, ticks=([28, 30, 32], [42, 44, 46]), marker=2):
+    def geography(self, ax, left, bottom, extent=EXTENT, size=9.5, ticks=([28, 30, 32], [42, 44, 46]), marker=2):
         ax.set_extent(extent, crs=PC)
         ax.set_facecolor(SEA)
         ax.add_feature(cfeature.LAND.with_scale("10m"), facecolor=LAND, edgecolor="none", zorder=0.5)
@@ -146,7 +146,7 @@ class Plotter:
                     ax.text(0.5, 0.5, f"share < {MIN_PRESENT:g}\neverywhere", transform=ax.transAxes, ha="center", va="center", fontsize=8, zorder=6)
                     row_titles = titles[r] if titles and isinstance(titles[0], list) else (titles if r == 0 else None)
                     if row_titles:
-                        ax.set_title(row_titles[c], fontsize=8.5)
+                        ax.set_title(row_titles[c], fontsize=10)
                     continue
                 vmin, vmax = self.limits(f, signed[r]) if own else (lo, hi)
                 image = self.draw(ax, f, vmin, vmax, cmaps[r])
@@ -155,24 +155,24 @@ class Plotter:
                 self.geography(ax, left=first, bottom=(r == nr - 1) if own else below)
                 row_titles = titles[r] if titles and isinstance(titles[0], list) else (titles if r == 0 else None)
                 if row_titles:
-                    ax.set_title(row_titles[c], fontsize=8.5)
+                    ax.set_title(row_titles[c], fontsize=10)
                 if own:
                     cax = ax.inset_axes([1.03, 0, 0.05, 1])
                     fig.colorbar(image, cax=cax, extend="both")
-                    cax.tick_params(labelsize=7)
+                    cax.tick_params(labelsize=8.5)
                 used.append(ax)
             if not own and image is not None:
                 cax = used[-1].inset_axes([1.04, 0, 0.045, 1])
-                fig.colorbar(image, cax=cax, extend="both").set_label(labels[r], fontsize=8, rotation=270, labelpad=12)
-                cax.tick_params(labelsize=7)
+                fig.colorbar(image, cax=cax, extend="both").set_label(labels[r], fontsize=9.5, rotation=270, labelpad=14)
+                cax.tick_params(labelsize=8.5)
             if row_labels:
                 first_ax = next(ax for ax in axes[r] if ax.get_visible())
-                first_ax.annotate(row_labels[r], (0, 0.5), (-34, 0), xycoords="axes fraction", textcoords="offset points",
-                                  ha="right", va="center", rotation=90, fontsize=8.5, fontweight="bold")
+                first_ax.annotate(row_labels[r].replace(" ", "\n", 1) if len(row_labels[r]) > 14 else row_labels[r], (0, 0.5), (-34, 0), xycoords="axes fraction", textcoords="offset points",
+                                  ha="right", va="center", rotation=90, fontsize=10, fontweight="bold", multialignment="center")
         axes[-1, nc // 2].annotate(r"Longitude [$^\circ$E]", (0.5, 0), (0, -16), xycoords="axes fraction", textcoords="offset points",
                                    ha="center", va="top", fontsize=9)
         fig.text(-0.012 if not row_labels else -0.03, 0.5, r"Latitude [$^\circ$N]", rotation=90, ha="left", va="center", fontsize=9)
-        fig.savefig(self.out / f"{name}.png", dpi=256, bbox_inches="tight", pad_inches=0.04)
+        fig.savefig(self.out / f"{name}.png", dpi=256, bbox_inches="tight", pad_inches=0.12)
         plt.close(fig)
 
     # ----- Figures -----
