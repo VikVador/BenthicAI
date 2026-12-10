@@ -22,7 +22,7 @@ PATH_MODEL_BATHYMETRY = FOLDER_DATASETS / "model" / "bathymetry.nc"
 # (2040-2050, 2090-2100) for the projections. The source is on /CECI, which is not mounted on the compute
 # nodes, so the files used (data_daily, data_monthly, decadal_stats/stats_month) are read from an exact
 # copy on /gpfs (cluster/jobs/copy_hr_runs.sh)
-SOURCE_HR_RUNS = Path("/CECI/proj/mastdata/Macrobenthos_BS/climate_projections_HR_daily_NWS/v1")
+SOURCE_HR_RUNS = Path("/CECI/proj/uliege/mastdata/Macrobenthos_BS/climate_projections_HR_daily_NWS/v1")
 FOLDER_HR_RUNS = FOLDER_DATASETS / "projections" / "climate_projections_HR_daily_NWS" / "v1"
 HR_PERIODS = {"ECE_hist": ["2008-2018"], "ECE_ssp126": ["2040-2050", "2090-2100"], "ECE_ssp585": ["2040-2050", "2090-2100"]}
 

@@ -56,7 +56,7 @@ one consistent model world. No other environmental data is used (no reanalysis, 
 | Run | HR v1, EC-Earth forcing, NW shelf, 215 × 245 grid, 14,613 wet bottom cells |
 | Training period | `ECE_hist`, 2008–2018 |
 | Projections | `ECE_ssp126` and `ECE_ssp585`, 2040–2050 and 2090–2100 |
-| Source | `/CECI/proj/mastdata/Macrobenthos_BS/climate_projections_HR_daily_NWS/v1/` |
+| Source | `/CECI/proj/uliege/mastdata/Macrobenthos_BS/climate_projections_HR_daily_NWS/v1/` |
 | Copy used | `/gpfs/projects/acad/bsmfc/benthicAI/datasets/projections/climate_projections_HR_daily_NWS/v1/` (`FOLDER_HR_RUNS`; `/CECI` is not mounted on the compute nodes) |
 | File used | `data_daily_<period>.nc`: daily bottom fields |
 | Gap | the SSP5-8.5 files lack 31 December of their last year (also in the source); accepted |
