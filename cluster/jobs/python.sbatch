@@ -20,5 +20,5 @@ module purge
 source ~/miniconda3/etc/profile.d/conda.sh
 conda activate benthic
 
-cd ~/BenthicAI
+cd "${SLURM_SUBMIT_DIR}/../.."  # root of the repository (launch.sh submits from cluster/jobs)
 python "$@" --threads ${SLURM_CPUS_PER_TASK}
