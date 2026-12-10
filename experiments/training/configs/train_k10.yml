@@ -1,0 +1,51 @@
+# Same as train.yml with 10 outer and 20 inner folds. Training of the 4 models by nested grouped k-fold, and of the final GP (experiments/training/train.py).
+
+Splits:
+  k_outer : 10  # outer folds: test
+  k_inner : 20  # inner folds of every outer fold: validation
+  seed    : 1
+
+# Inputs of every model: "full" = MODEL_FEATURES (8), "means" = the 5 means of MODEL_FEATURES
+Models:
+  linear   : {kind: baseline, inputs: full}
+  forest   : {kind: baseline, inputs: full}
+  gp_means : {kind: gp,       inputs: means}
+  gp       : {kind: gp,       inputs: full}
+
+# The paper model, fitted on all the stations and projected on the cells shallower than max_depth
+Final:
+  model     : gp
+  max_depth : 200
+  samples   : 256
+
+Prediction:
+  samples : 256  # posterior samples of the GP per station
+
+Results: experiments/diagnostics/results_k10
+
+# One GP fit of the 17 traits takes about 3.5 min on 1 CPU (more threads do not help)
+Cluster:
+  gp:
+    account   : bsmfc
+    partition : medium
+    time      : "00:30:00"
+    cpus      : 1
+    ram       : 3GB
+  baseline:
+    account   : bsmfc
+    partition : medium
+    time      : "00:30:00"
+    cpus      : 4
+    ram       : 4GB
+  final:
+    account   : bsmfc
+    partition : medium
+    time      : "00:30:00"
+    cpus      : 1
+    ram       : 8GB
+  aggregate:
+    account   : bsmfc
+    partition : medium
+    time      : "00:10:00"
+    cpus      : 1
+    ram       : 4GB

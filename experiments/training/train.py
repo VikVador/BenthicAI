@@ -60,7 +60,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train the models by nested grouped k-fold, then the final GP.")
     parser.add_argument("--config", "-c", type=str, required=True, help="Path to the .yml configuration.")
     parser.add_argument("--backend", "-b", type=str, default="slurm", choices=["slurm"], help="Slurm only (the async backend of dawgz crashes with torch and netCDF in threads).")
-    parser.add_argument("--only", type=str, nargs="+", default=None, help="Run only these jobs (gp, baseline, final), for tests.")
+    parser.add_argument("--only", type=str, nargs="+", default=None, help="Run only these jobs (gp, baseline, final); aggregate follows gp and baseline.")
     args = parser.parse_args()
 
     config = OmegaConf.load(args.config)
@@ -187,4 +187,4 @@ if __name__ == "__main__":
 
     jobs = {"gp": fit_gp, "baseline": fit_baseline, "final": map_final}
     chosen = [jobs[name] for name in (args.only or jobs)]
-    schedule(*chosen, *([aggregate] if args.only is None else []), name="BENTHIC", backend=args.backend, export="ALL")
+    schedule(*chosen, *([aggregate] if fit_gp in chosen or fit_baseline in chosen else []), name="BENTHIC", backend=args.backend, export="ALL")
