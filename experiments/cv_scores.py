@@ -56,7 +56,7 @@ if __name__ == "__main__":
     pd.set_option("display.width", 200)
     wide = table.pivot(index="trait", columns="model", values=["r2", "rmse"]).round(3)
     wide[("sd", "data")] = table.groupby("trait")["sd"].first().round(3)
-    print(f"Per trait, pooled per repetition then averaged (RMSE in the unit of the trait; sd = spread of the data):")
+    print("Per trait, pooled per repetition then averaged (RMSE in the unit of the trait; sd = spread of the data):")
     print(wide.sort_values(("r2", "classifier") if ("r2", "classifier") in wide else wide.columns[0]).to_string())
 
     per_output = pd.concat({

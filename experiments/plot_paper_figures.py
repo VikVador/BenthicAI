@@ -3,8 +3,7 @@ r"""Script to draw a map of run_map.py in the layout of Figs. 8-11 of Chevalier 
 Same panels as the paper (zoom on the NW shelf, one colour scale per panel):
     fig8_posegrp, fig9_offspring, fig10_substratum, fig11_indicators.
 
-    - default: the present-day map (FOLDER_MAPS/present.nc), written as FOLDER_MAPS/paper_<fig>.png,
-    - --map <projection>.nc --field future: the projected values,
+    - default (--field future): the mapped values (the future for a projection, the present otherwise),
     - --map <projection>.nc --field change: future - present (diverging scale centred on 0, symmetric
       per panel); cells where the change is not confident (p_increase between 0.1 and 0.9) are hatched
       with --hatch,
@@ -19,14 +18,13 @@ Same panels as the paper (zoom on the NW shelf, one colour scale per panel):
       probabilities include natural decadal variability.
 For the uncertainty fields the "> 15 cm" panel is split into 15-30 cm and > 30 cm (interval widths do not add),
 and a total-abundance figure is added (relative width, q95 - q05 divided by the mean).
-With --hatch_mess, cells with MESS < 0 (an input outside the range of the stations; maps of run_map_hr.py)
-are cross-hatched, as in the MESS maps of species distribution models. Maps of the HR-run model
-(run_map_hr.py) are drawn with the outline of their own grid only (no hindcast bathymetry).
+With --hatch_mess, cells with MESS < 0 (an input outside the range of the stations) are cross-hatched, as in
+the MESS maps of species distribution models. Maps are drawn with the outline of their own grid.
 The sampled stations are marked as white dots (--no_stations to hide them).
 Every change panel says how sure of the sign half of the cells are at least (median of max(p_increase, 1 - p_increase))
 and the share of cells at >= 90%; every value panel gives the median half-width of the 90% interval.
 Outputs are named <prefix>_<fig>.png in --out. Run from the root of the repository, e.g.
-    python experiments/plot_paper_figures.py --map $MAPS/LR_ECE_ssp585_2090-2099_delta_pocpresent.nc --field change --out map_plots/paper_projections
+    python experiments/plot_paper_figures.py --map final_maps/HR_ECE_ssp585_2090-2100_final.nc --field change --hatch --hatch_mess --out map_plots/final
 """
 
 import argparse
@@ -42,8 +40,8 @@ from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from pathlib import Path
 
 # isort: split
-from benthic.config import FOLDER_MAPS, PATH_DATASET_COORDINATES, PATH_MODEL_BATHYMETRY
-from benthic.diagnostics.plot_debug import plot_stations
+from benthic.config import PATH_DATASET_COORDINATES
+from benthic.plots import plot_stations
 
 FIGS = {
     "fig8_posegrp": [("posegrp1", "Episodic"), ("posegrp2", "Opportunist"), ("posegrp3", "Precocial")],
@@ -91,19 +89,19 @@ def certainty(m: xr.Dataset, var: str, kind: str) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Maps in the layout of Chevalier et al. (2025), Figs. 8-11.")
-    parser.add_argument("--map", default=str(FOLDER_MAPS / "present.nc"), help="NetCDF of run_map.py.")
+    parser.add_argument("--map", required=True, help="NetCDF of run_map.py.")
     parser.add_argument("--field", default="future", choices=["future", "change", "uncertainty", "change_uncertainty", "relative_uncertainty", "likelihood"],
                         help="Predicted values, change future - present (projections only), or the width of their 90% interval.")
-    parser.add_argument("--out", default=str(FOLDER_MAPS), help="Output folder.")
-    parser.add_argument("--prefix", default=None, help="Prefix of the PNG names (default: paper, or the map name and field).")
+    parser.add_argument("--out", required=True, help="Output folder.")
+    parser.add_argument("--prefix", default=None, help="Prefix of the PNG names (default: the map name and field).")
     parser.add_argument("--hatch", action="store_true", help="With --field change, hatch the cells where the change is not confident.")
-    parser.add_argument("--hatch_mess", action="store_true", help="Cross-hatch the cells with MESS < 0 (maps of run_map_hr.py).")
+    parser.add_argument("--hatch_mess", action="store_true", help="Cross-hatch the cells with MESS < 0.")
     parser.add_argument("--no_stations", action="store_true", help="Don't mark the sampled stations.")
     args = parser.parse_args()
 
     m = xr.open_dataset(args.map)
     name = Path(args.map).stem
-    prefix = args.prefix or ("paper" if name == "present" else f"{name}_{args.field}")
+    prefix = args.prefix or f"{name}_{args.field}"
     is_change = args.field == "change"
     is_uncertainty = args.field in ("uncertainty", "change_uncertainty")
     is_relative, is_likelihood = args.field == "relative_uncertainty", args.field == "likelihood"
@@ -117,14 +115,8 @@ if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
     lat, lon = m.lat.values, m.lon.values
     coords = None if args.no_stations else torch.load(PATH_DATASET_COORDINATES, weights_only=True).numpy()
-    hr_run = "train_run" in m.attrs  # model trained on the HR run: nothing from the hindcast
     if args.hatch_mess and "mess" not in m:
-        raise ValueError(f"{args.map} has no mess layer (made by run_map_hr.py)")
-    if not hr_run:
-        # Coastline and isobaths from the hindcast grid (the projection grids are coarser or cropped)
-        grid = xr.open_dataset(FOLDER_MAPS / "present.nc")
-        b = xr.open_dataset(PATH_MODEL_BATHYMETRY).bathymetry.values
-        blat, blon = grid.lat.values, grid.lon.values
+        raise ValueError(f"{args.map} has no mess layer (made by run_map.py)")
 
     for fig_name, panels in figs.items():
         n = len(panels)
@@ -158,11 +150,7 @@ if __name__ == "__main__":
             if args.hatch_mess:
                 novel = (m["mess"].values < 0).astype(float)
                 ax.contourf(lon, lat, np.where(np.isfinite(m["mess"].values), novel, np.nan), levels=[0.5, 1.5], colors="none", hatches=["xxxx"])
-            if hr_run:
-                ax.contour(lon, lat, np.isfinite(m["total_abundance"].values).astype(float), levels=[0.5], colors="k", linewidths=0.7)
-            else:
-                ax.contour(blon, blat, np.nan_to_num(b, nan=0), levels=[50, 100, 200], colors="0.4" if (is_change or is_likelihood) else "w", linewidths=0.5)
-                ax.contour(blon, blat, np.isfinite(b).astype(float), levels=[0.5], colors="k", linewidths=0.7)
+            ax.contour(lon, lat, np.isfinite(m["total_abundance"].values).astype(float), levels=[0.5], colors="k", linewidths=0.7)
             if coords is not None:
                 plot_stations(ax, coords, size=6)
             ax.set_xlim(26.9, 32)
@@ -181,15 +169,14 @@ if __name__ == "__main__":
                 cbar.set_label("width of the 90% interval" + (" / mean" if var == "total_abundance" else ""), fontsize=8)
         for ax in axes.ravel()[n:]:
             ax.axis("off")
-        if prefix != "paper":
-            label = name.replace("_delta_pocpresent", "").replace("_", " ")
-            what = {"future": "projected value", "change": "change since today", "uncertainty": "uncertainty (width of the 90% interval)",
-                    "change_uncertainty": "uncertainty of the change (width of the 90% interval)",
-                    "relative_uncertainty": "uncertainty relative to the value (width of the 90% interval / value)",
-                    "likelihood": "likelihood of an increase since today"}[args.field]
-            fig.suptitle(f"{label}: {what}"
-                         + (" (hatched = not confident)" if is_change and args.hatch else "")
-                         + (" (cross-hatched = MESS < 0)" if args.hatch_mess else ""), fontsize=11)
+        label = name.replace("_", " ")
+        what = {"future": "value", "change": "change since today", "uncertainty": "uncertainty (width of the 90% interval)",
+                "change_uncertainty": "uncertainty of the change (width of the 90% interval)",
+                "relative_uncertainty": "uncertainty relative to the value (width of the 90% interval / value)",
+                "likelihood": "likelihood of an increase since today"}[args.field]
+        fig.suptitle(f"{label}: {what}"
+                     + (" (hatched = not confident)" if is_change and args.hatch else "")
+                     + (" (cross-hatched = MESS < 0)" if args.hatch_mess else ""), fontsize=11)
         fig.tight_layout()
         fig.savefig(out / f"{prefix}_{fig_name}.png", dpi=80)
         plt.close(fig)

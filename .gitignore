@@ -173,5 +173,14 @@ cython_debug/
 #  and can be added to the global gitignore or merged into this file.  For a more nuclear
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
-logs/jupiter_notebook.err
-scripts/configs/template.yml
+
+# Results of the experiments (not versioned: CSVs, maps, figures, logs)
+/*.csv
+/*.nc
+/*.ipynb
+final_maps/
+map_plots/
+maps/
+maps_mean_values/
+cluster/logs/
+notebooks/

@@ -1,56 +1,17 @@
 r"""Information about our dataset"""
 
-MONTHLY_INDICES = {
-    "Jan": list(range(0, 31)),
-    "Feb": list(range(31, 59)),
-    "Mar": list(range(59, 90)),
-    "Apr": list(range(90, 120)),
-    "May": list(range(120, 151)),
-    "Jun": list(range(151, 181)),
-    "Jul": list(range(181, 212)),
-    "Aug": list(range(212, 243)),
-    "Sep": list(range(243, 273)),
-    "Oct": list(range(273, 304)),
-    "Nov": list(range(304, 334)),
-    "Dec": list(range(334, 365)),
-}
-SEASONAL_INDICES = {
-    "Winter": MONTHLY_INDICES["Jan"] + MONTHLY_INDICES["Feb"] + MONTHLY_INDICES["Mar"],
-    "Spring": MONTHLY_INDICES["Apr"] + MONTHLY_INDICES["May"] + MONTHLY_INDICES["Jun"],
-    "Summer": MONTHLY_INDICES["Jul"] + MONTHLY_INDICES["Aug"] + MONTHLY_INDICES["Sep"],
-    "Fall":   MONTHLY_INDICES["Oct"] + MONTHLY_INDICES["Nov"] + MONTHLY_INDICES["Dec"],
-}
-
-DATASET_INPUT_VARIABLES = [
-    "bathymetry",
-    "gravel",
-    "mud_sand_ratio",
-    "votemper",
-    "vosaline",
-    "dox",
-    "sCSED",
-    "botfluxPOC",
-    "botstress",
-    "fCSED",
-    "par",
-]
-
-# Input features used by the models (names as built by input_feature_names, period "annual").
-# Chosen from the redundancy analysis: one feature per correlated cluster, means preferred
-# (less sensitive to the window length than min/max). Salinity stands for bathymetry and
-# POC flux for bottom stress, which are too correlated to be separated (|r| >= 0.94).
-DATASET_INPUT_FEATURES = [
-    "gravel",
-    "mud_sand_ratio",
-    "vosaline_mean",
-    "votemper_mean",
-    "votemper_min",
-    "dox_mean",
-    "dox_min",
-    "dox_std",
-    "sCSED_mean",
-    "botfluxPOC_mean",
-    "par_mean",
+# Input features of the model: decadal means of yearly statistics of the daily bottom fields of the HR run
+# (experiments/build_run_features.py). Chosen by cross-validation among the sets tested (docs/HR_MODEL.md):
+# the minima and the oxygen variability carry skill that the means alone don't.
+MODEL_FEATURES = [
+    "votemper_mean",    # mean bottom temperature
+    "votemper_min",     # minimum (winter) bottom temperature
+    "dox_mean",         # mean bottom oxygen
+    "dox_min",          # minimum bottom oxygen
+    "dox_std",          # within-year standard deviation of bottom oxygen
+    "sCSED_mean",       # mean of the sediment variable sCSED of the run
+    "botfluxPOC_mean",  # mean bottom flux of particulate organic carbon
+    "par_mean",         # mean light at the bottom
 ]
 
 OUTPUT_PROPORTION_GROUPS = {

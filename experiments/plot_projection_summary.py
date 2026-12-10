@@ -1,20 +1,17 @@
-r"""Script to summarize projections_summary.csv (from analyze_projections.py) in two figures.
+r"""Script to summarize the projection summary of analyze_projections.py in two figures.
 
---resolution LR (default): the bias-corrected LR maps with POC kept at today's value (*_delta_pocpresent),
-EC-Earth and MPI. --resolution HR: the raw HR maps (*_raw, EC-Earth only), compared with today's hindcast map;
-the figures get the suffix _HR. --resolution HR_trainrun: the HR maps of the classifier trained
-on the present of the HR run (*_trainrun, launch_hr_run.sh), suffix _HR_trainrun.
-Effect traits are shown as shares (the counts mix share and abundance); abundance is shown apart, in %.
+The HR maps HR_ECE_<scenario>_<period>_<tag>.nc of run_map.py (EC-Earth). Effect traits are shown as shares
+(the counts mix share and abundance); abundance is shown apart, in %.
 
-1. projection_heatmap.png: mean change since today (percentage points) of every modality (rows,
+1. projection_heatmap_<tag>.png: mean change since today (percentage points) of every modality (rows,
    grouped by trait) in every scenario, period and climate model (columns). Cells are labelled when
    |change| >= --label_min; a dot marks a confident change (more than half of the cells with
    p_increase > 0.9 or < 0.1). Bottom row: abundance, relative change in %.
-2. projection_top_changes.png: the --top modalities that change the most under SSP5-8.5 2090
-   (mean of EC-Earth and MPI): present share -> future share, one arrow per climate model.
+2. projection_top_changes_<tag>.png: the --top modalities that change the most under SSP5-8.5 2090
+   2090-2100: present share -> future share.
 
 Run from the root of the repository:
-    python experiments/plot_projection_summary.py [--resolution HR]
+    python experiments/plot_projection_summary.py --summary map_plots/hr_final_summary.csv --tag final
 """
 
 import argparse
@@ -28,12 +25,8 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from pathlib import Path
 
-SETS = {  # resolution: (prefix, suffix, end of century, climate models, cells, description)
-    "LR": ("LR_", "_delta_pocpresent", "2090-2099", ["ECE", "MPI"], 377, "LR bias-corrected"),
-    "HR": ("HR_", "_raw", "2090-2100", ["ECE"], 14613, "HR raw, vs today's hindcast map"),
-    "HR_trainrun": ("HR_", "_trainrun", "2090-2100", ["ECE"], 14613, "HR, trained on the run's present (ECE_hist)"),
-}
-COLORS = {"ECE": "#2a78d6", "MPI": "#e34948"}
+END, GCMS = "2090-2100", ["ECE"]
+COLORS = {"ECE": "#2a78d6"}
 DIVERGING = LinearSegmentedColormap.from_list("blue_gray_red", ["#2a78d6", "#f0efec", "#e34948"])
 INK, MUTED = "#222220", "#6b6b66"
 
@@ -61,19 +54,15 @@ def short(output: str, trait: str) -> str:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Synthetic figures of the projected changes.")
-    parser.add_argument("--summary", default="map_plots/projections_summary.csv")
+    parser.add_argument("--summary", required=True, help="CSV of analyze_projections.py.")
+    parser.add_argument("--tag", default="final", help="Suffix of the map names (HR_ECE_<scenario>_<period>_<tag>), e.g. final_propagated_decadal.")
     parser.add_argument("--out", default="map_plots")
     parser.add_argument("--label_min", type=float, default=0.03, help="Smallest |change| written in a cell.")
     parser.add_argument("--top", type=int, default=12, help="Modalities in the top-changes figure.")
-    parser.add_argument("--resolution", default="LR", choices=list(SETS))
-    parser.add_argument("--suffix", default=None, help="With --resolution HR_trainrun: suffix of the map names instead of trainrun (e.g. sigma for HR_ECE_*_sigma.nc of run_map_hr.py).")
     args = parser.parse_args()
     out = Path(args.out)
-    prefix, suffix, END, GCMS, n_cells, description = SETS[args.resolution]
-    tag = "" if args.resolution == "LR" else f"_{args.resolution}"
-    if args.suffix:
-        suffix, tag = f"_{args.suffix}", f"_HR_{args.suffix}"
-        description = f"HR, trained on the run's present (ECE_hist), {args.suffix}"
+    prefix, suffix, tag = "HR_", f"_{args.tag}", f"_HR_{args.tag}"
+    description = f"HR run, trained on its present (ECE_hist), {args.tag}"
     COLUMNS = [("ssp126", "2040-2050"), ("ssp126", END), ("ssp585", "2040-2050"), ("ssp585", END)]
     d = load(args.summary, prefix, suffix)
     columns = [(s, p, g) for s, p in COLUMNS for g in GCMS]
@@ -155,7 +144,7 @@ if __name__ == "__main__":
             ax.text(max(r["present"], r["present"] + r["change"]) + 0.008, y, f"{100 * r['change']:+.0f} pp, {r['confident']:.0%} conf.",
                     va="center", fontsize=6.5, color=MUTED)
     ax.set_yticks(range(len(top)), [f"{t.replace('_', ' ')}: {short(o, t)}" for t, o in top[::-1]], fontsize=7.5)
-    ax.set_xlabel(f"share of the community (mean over the {n_cells:,} cells)", fontsize=8)
+    ax.set_xlabel("share of the community (mean over the cells)", fontsize=8)
     ax.grid(axis="x", color="#e6e5e1", lw=0.6)
     ax.set_axisbelow(True)
     for spine in ("top", "right", "left"):

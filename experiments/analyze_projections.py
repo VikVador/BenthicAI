@@ -1,4 +1,4 @@
-r"""Script to summarize the projected maps of run_map.py (FOLDER_MAPS/*.nc with change_* variables).
+r"""Script to summarize the projected maps of run_map.py (maps with change_* variables).
 
 For every map and trait, over the bottom cells:
     - the mean change of every modality (future - present),
@@ -8,12 +8,14 @@ For every map and trait, over the bottom cells:
       D = 1 - 1/2 sum_i |p_i - q_i|, with p and q the two maps normalized to sum 1 over the cells. 1 = the same
       spatial pattern (whatever the overall level), 0 = no overlap. It tells whether a modality moves in space,
       while "change" tells whether it changes in level,
-    - with a MESS layer (run_map_hr.py): the share of cells with MESS < 0 (an input outside the station range)
+    - the share of cells with MESS < 0 (an input outside the station range)
       and the input most often the most dissimilar there.
+
+Run from the root of the repository, e.g.
+    python experiments/analyze_projections.py --maps final_maps/HR_ECE_ssp*_final.nc -o map_plots/hr_final_summary.csv
 """
 
 import argparse
-import glob
 import numpy as np
 import pandas as pd
 import xarray as xr
@@ -21,8 +23,7 @@ import xarray as xr
 from pathlib import Path
 
 # isort: split
-from benthic.config import FOLDER_MAPS
-from run_gp_classifier import TRAIT_OUTPUTS
+from benthic.model import TRAIT_OUTPUTS
 
 
 def schoener_d(a: np.ndarray, b: np.ndarray) -> float:
@@ -69,9 +70,9 @@ def summarize_map(path: str, confidence: float) -> tuple[pd.DataFrame, dict]:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Summarize the projected maps.")
-    parser.add_argument("--maps", nargs="+", default=sorted(glob.glob(f"{FOLDER_MAPS}/*_raw.nc") + glob.glob(f"{FOLDER_MAPS}/*_delta_*.nc")))
+    parser.add_argument("--maps", nargs="+", required=True, help="Projected maps of run_map.py.")
     parser.add_argument("--confidence", type=float, default=0.9, help="Probability of increase above which a change is confident.")
-    parser.add_argument("--output", "-o", type=str, default=str(FOLDER_MAPS / "projections_summary.csv"))
+    parser.add_argument("--output", "-o", type=str, required=True, help="Summary CSV.")
     args = parser.parse_args()
 
     tables, extrapolations = [], {}

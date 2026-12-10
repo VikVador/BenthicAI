@@ -3,7 +3,7 @@ r"""Script to draw, for every trait, the mean predicted values of the present an
 One figure per trait (the four indices de, mi, ir, dep together, and total abundance apart), written in --out:
     rows    = present (ECE_hist 2008-2018), SSP1-2.6 2040-2050, SSP5-8.5 2040-2050, SSP1-2.6 2090-2100, SSP5-8.5 2090-2100,
     columns = the modalities of the trait.
-Values are the posterior means of the maps of run_map_hr.py (effect traits as shares of the community). Every column
+Values are the posterior means of the maps of run_map.py (effect traits as shares of the community). Every column
 has a single colour scale shared by its five rows, so the periods can be compared directly. The sampled stations
 are marked as white dots; --hatch_mess cross-hatches the cells with MESS < 0.
 
@@ -14,7 +14,6 @@ Run from the root of the repository:
 import argparse
 import matplotlib
 import numpy as np
-import sys
 import torch
 import xarray as xr
 
@@ -23,11 +22,10 @@ import matplotlib.pyplot as plt
 
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
 # isort: split
 from benthic.config import PATH_DATASET_COORDINATES
-from benthic.diagnostics.plot_debug import plot_stations
-from run_gp_classifier import TRAIT_OUTPUTS
+from benthic.plots import plot_stations
+from benthic.model import TRAIT_OUTPUTS
 
 ROWS = [("ECE_hist", "Present (2008-2018)"), ("ECE_ssp126_2040-2050", "SSP1-2.6, 2040-2050"),
         ("ECE_ssp585_2040-2050", "SSP5-8.5, 2040-2050"), ("ECE_ssp126_2090-2100", "SSP1-2.6, 2090-2100"),

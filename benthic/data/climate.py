@@ -1,81 +1,15 @@
-r"""Inputs from the climate runs.
+r"""Inputs from the HR climate run (EC-Earth, NW shelf; FOLDER_HR_RUNS of benthic/config).
 
-1. Daily climatologies (clim_dayofyear_*.nc): projection_features, used by the older modes of
-   experiments/run_map.py.
-2. HR run experiments (only the EC-Earth HR run, see FOLDER_HR_RUNS): decadal features built from the
-   daily data by experiments/build_run_features.py, one file per scenario and period, with for every
-   cell and feature its value (mean over the years of the yearly statistic) and its sigma (standard
-   deviation over the years). read_run_features reads them; run_station_features gives the stations
-   the features of their nearest wet cell. Nothing else (no other model, no sediment) is used.
+The decadal features are built from the daily bottom fields by experiments/build_run_features.py, one file per
+scenario and period, with for every wet cell and feature its value (mean over the years of the yearly
+statistic) and its sigma (standard deviation over the years). read_run_features reads them;
+run_station_features gives the stations the features of their nearest wet cell.
 """
 
 import numpy as np
 import xarray as xr
 
 from scipy.spatial import cKDTree
-
-# isort: split
-from benthic.data.tools import extract_temporal_statistics
-
-# Variables of the daily climatologies of the climate runs, for each input variable
-PROJECTION_VARIABLES = {
-    "votemper":   "votemper_bottom_mean",
-    "vosaline":   "vosaline_bottom_mean",
-    "dox":        "DOX_bottom_mean",
-    "par":        "PAR_bottom_mean",
-    "sCSED":      "sCSED_mean",
-    "fCSED":      "fCSED_mean",
-    "botfluxPOC": "botfluxPOC_mean",
-    "botstress":  "botstress_mean",
-}
-
-# Static inputs, which do not change in the future (sediment), taken from the hindcast or the stations
-STATIC_FEATURES = ("gravel", "mud_sand_ratio", "bathymetry")
-
-
-def split_feature(feature: str) -> tuple[str, str | None]:
-    r"""'dox_mean' -> ('dox', 'mean'), 'gravel' -> ('gravel', None)."""
-    if feature in STATIC_FEATURES:
-        return feature, None
-    variable, stat = feature.rsplit("_", 1)
-    return variable, stat
-
-
-def projection_features(path: str, features: list, max_depth: float = np.inf) -> tuple[np.ndarray, tuple]:
-    r"""Features of every bottom cell of a climate run (clim_dayofyear_*.nc), shallower than max_depth.
-
-    Annual statistics over the days of the climatology of the daily means, as for the stations.
-    Static features are left NaN (filled from the hindcast by the caller), except bathymetry.
-
-    Returns:
-        X (n_cells, n_features) and the grid (lat2d, lon2d, cells), cells being the flat indices
-        of the cells kept.
-    """
-    ds = xr.open_dataset(path)
-    lat2d, lon2d = ds.nav_lat.values, ds.nav_lon.values
-    depth = ds.deptht.values.ravel()
-    wet = np.isfinite(ds["DOX_bottom_mean"].isel(dayofyear=0).values.ravel()) & (lat2d.ravel() > 0)
-    cells = np.where(wet & (depth <= max_depth))[0]
-
-    columns = []
-    for feature in features:
-        variable, stat = split_feature(feature)
-        if stat is None:
-            columns.append(depth[cells] if variable == "bathymetry" else np.full(len(cells), np.nan))
-            continue
-        da = ds[PROJECTION_VARIABLES[variable]]
-        values = da.transpose("y", "x", "dayofyear").values.reshape(-1, da.sizes["dayofyear"])[cells]
-        columns.append(extract_temporal_statistics(xr.DataArray(values), [stat])[:, 0])
-    return np.stack(columns, axis=1), (lat2d, lon2d, cells)
-
-
-def nearest(lat_from, lon_from, lat_to, lon_to, return_km: bool = False):
-    r"""Index of the nearest point of (lat_from, lon_from) for every point of (lat_to, lon_to) (and its distance in km)."""
-    scale = np.cos(np.deg2rad(np.mean(lat_from)))
-    tree = cKDTree(np.stack([lon_from * scale, lat_from], axis=1))
-    distance, index = tree.query(np.stack([lon_to * scale, lat_to], axis=1))
-    return (index, distance * 111.2) if return_km else index
-
 
 # Daily variables of the HR run used for the decadal features, by short name (feature = <short>_<stat>)
 RUN_VARIABLES = {
@@ -91,6 +25,17 @@ RUN_VARIABLES = {
 RUN_STATS = ("mean", "std", "min")
 # Bottom oxygen below which a day is hypoxic (mmol O2 / m3), as DOX_bottom_hypoxia_days of the run files
 HYPOXIA_THRESHOLD = 62.5
+# Feature read from the grid of the run rather than from the decadal fields: depth of the cell (m), sigma 0.
+# Not an input of the model; used by the depth test (cluster/jobs/launch.sh STAGE=depth).
+DEPTH = "depth"
+
+
+def nearest(lat_from, lon_from, lat_to, lon_to, return_km: bool = False):
+    r"""Index of the nearest point of (lat_from, lon_from) for every point of (lat_to, lon_to) (and its distance in km)."""
+    scale = np.cos(np.deg2rad(np.mean(lat_from)))
+    tree = cKDTree(np.stack([lon_from * scale, lat_from], axis=1))
+    distance, index = tree.query(np.stack([lon_to * scale, lat_to], axis=1))
+    return (index, distance * 111.2) if return_km else index
 
 
 def read_run_features(path: str, features: list, max_depth: float = np.inf) -> tuple[np.ndarray, np.ndarray, tuple]:
@@ -103,15 +48,17 @@ def read_run_features(path: str, features: list, max_depth: float = np.inf) -> t
         X, S (n_cells, n_features) and the grid (lat2d, lon2d, cells), cells being the flat indices of the cells kept.
     """
     ds = xr.open_dataset(path)
-    missing = [f for f in features if f not in ds]
+    missing = [f for f in features if f not in ds and f != DEPTH]
     if missing:
         raise ValueError(f"{missing} not in {path} (available: {[v for v in ds.data_vars if not v.endswith('_sigma')]})")
     lat2d, lon2d = ds.nav_lat.values, ds.nav_lon.values
     depth = ds.deptht.values.ravel()
     wet = ds["wet"].values.ravel().astype(bool)
     cells = np.where(wet & (depth <= max_depth))[0]
-    X = np.stack([ds[f].values.ravel()[cells] for f in features], axis=1).astype(np.float64)
-    S = np.stack([ds[f"{f}_sigma"].values.ravel()[cells] for f in features], axis=1).astype(np.float64)
+    value = lambda f: depth[cells] if f == DEPTH else ds[f].values.ravel()[cells]
+    sigma = lambda f: np.zeros(len(cells)) if f == DEPTH else ds[f"{f}_sigma"].values.ravel()[cells]
+    X = np.stack([value(f) for f in features], axis=1).astype(np.float64)
+    S = np.stack([sigma(f) for f in features], axis=1).astype(np.float64)
     return X, S, (lat2d, lon2d, cells)
 
 

@@ -1,10 +1,11 @@
 # Benthic trait model trained on the HR climate run
 
-This document describes the model currently in use: its data, its configuration, how it is evaluated, what the
-maps contain, and how to rerun everything. The history of the experiments behind these choices is in
-[GP_CLASSIFIER.md](GP_CLASSIFIER.md) (lab notebook); this file only states what is used and why, in one line.
+This document describes the model of the paper: its data, its configuration, how it is evaluated, what the
+maps contain, and how to rerun everything. Section 9 gives the experiments behind every choice; the full lab
+notebook (including the earlier model trained on the hindcast) is in the git history (`docs/GP_CLASSIFIER.md`,
+commit "Snapshot of the GP classifier lab notebook").
 
-State on 8 December 2026.
+State on 10 December 2026.
 
 **Contents**
 
@@ -16,6 +17,7 @@ State on 8 December 2026.
 6. [How to run](#6-how-to-run)
 7. [Limits](#7-limits)
 8. [Files](#8-files)
+9. [Why these choices](#9-why-these-choices)
 
 ---
 
@@ -95,8 +97,7 @@ sampling years: every station gets the 2008–2018 climate of its cell.
 
 ## 3. Model
 
-Code: [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) (`fit_classifier`,
-`predict_classifier`).
+Code: [benthic/model.py](../benthic/model.py) (`fit_classifier`, `predict_classifier`; the settings in `CONFIG`).
 
 **Structure: one model per trait, 17 models for the 55 outputs.**
 - **Between traits: independent.** Each trait is fitted on its own; nothing is shared between traits.
@@ -143,18 +144,18 @@ One GP on standardized log(total), Gaussian likelihood.
 
 ### 3.4 Kernel, priors and inference (all models)
 
-| Setting | Value | Flag |
-|---|---|---|
-| Kernel | RBF with one lengthscale per input (ARD), times an amplitude | `--kernel rbf` |
-| Lengthscales | shared by the modalities of a trait (8 per trait instead of 8 × K) | `--share_kernel trait` |
-| Lengthscale prior | log-normal, median √8 ≈ 2.8 on standardized inputs, log-sd 0.5 | `--priors` |
-| Amplitude prior | exponential, mean 1 (lets a trait without signal become flat) | `--outputscale_prior_type exponential` |
-| Mean | one constant per latent | |
-| Inputs | standardized with the training stations' mean and std | |
-| Inference | variational; inducing points = all distinct training inputs, fixed (no sparse approximation) | |
-| Optimizer | Adam, learning rate 0.05, 500 steps; expected log-likelihood by Monte Carlo (16 samples) | |
-| Index model | Beta likelihood | `--index_model beta` |
-| Input uncertainty in training | not used | (no `--input_sigma`) |
+| Setting | Value |
+|---|---|
+| Kernel | RBF with one lengthscale per input (ARD), times an amplitude |
+| Lengthscales | shared by the modalities of a trait (8 per trait instead of 8 × K) |
+| Lengthscale prior | log-normal, median √8 ≈ 2.8 on standardized inputs, log-sd 0.5 |
+| Amplitude prior | exponential, mean 1 (lets a trait without signal become flat) |
+| Mean | one constant per latent |
+| Inputs | standardized with the training stations' mean and std |
+| Inference | variational; inducing points = all distinct training inputs, fixed (no sparse approximation) |
+| Optimizer | Adam, learning rate 0.05, 500 steps; expected log-likelihood by Monte Carlo (16 samples) |
+| Index model | Beta likelihood |
+| Input uncertainty in training | not used (propagated at prediction time, Section 5.2) |
 
 Hyperparameters are MAP estimates: short lengthscales (wiggly functions) need support from the data.
 
@@ -191,8 +192,16 @@ summing to 1).
     deviation (3.29 = no knowledge).
   - **CRPS** (normalized), a proper score of the whole predictive distribution; lower is better.
   - Training R² next to validation R²: how much is learned by heart.
-- **Noise ceiling** (`ceiling.csv_traits.csv`): the best R² reachable given the scatter between stations of the same
-  place, 0.44–0.71 per trait. It's optimistic (replicates share campaign and lab).
+- **Noise ceiling** ([run_ceiling.py](../experiments/run_ceiling.py), `ceiling_traits.csv`): the best R² reachable
+  given the scatter between stations of the same run cell (29 cells with several stations, 77 stations),
+  0.44–0.71 per trait. It's optimistic (replicates share campaign and lab).
+- **Test folds** (`STAGE=test`, pending): the frozen model on each of the 10 outer folds, trained on the 9 others,
+  so every station is predicted once. Test fold 0 (22 stations) was never used to choose the model; the other
+  folds were, inside the cross-validation. A single fold of about 20 stations is not a representative test: over
+  100 random draws of the split, its per-trait variance ranges from about half to 1.5 times that of all stations
+  (stratifying by zone and depth doesn't help), hence the 10 folds.
+- **Shuffle test** (`STAGE=shuffle`, pending for this model): the outputs shuffled across stations; R² should drop
+  to about 0, and the training R² says how much noise the model can fit (Section 9).
 
 ### 4.2 Skill
 
@@ -253,8 +262,8 @@ traits converted to shares, not valid compositions (Section 3.6).
 
 ## 5. Maps and projections
 
-Code: [experiments/run_map_hr.py](../experiments/run_map_hr.py), one job per period
-([map_hr_job.sh](../cluster/jobs/map_hr_job.sh)). Each job fits the model once on all 193 stations (about 3 min),
+Code: [experiments/run_map.py](../experiments/run_map.py) (helpers in [benthic/maps.py](../benthic/maps.py)), one
+job per period (`STAGE=maps`). Each job fits the model once on all 193 stations (about 3 min),
 then predicts the 14,613 cells ≤ 200 m. For a future period, the present is predicted jointly on the same cells, so
 the change and its interval are consistent.
 
@@ -291,13 +300,16 @@ Comparing the two separates the two sources of uncertainty. Nothing is retrained
 | Step | Command (from the repository root) | Output |
 |---|---|---|
 | Summary of the changes | `python experiments/analyze_projections.py --maps $MAPS/HR_ECE_ssp*_final.nc -o map_plots/hr_final_summary.csv` | per map and output: present mean, mean change, relative change, share of cells with a confident increase / decrease, **Schoener's D**; per map: share of cells with MESS < 0 and its main input, median `nn_distance_ratio` |
-| Heatmap of all changes | `python experiments/plot_projection_summary.py --summary map_plots/hr_final_summary.csv --resolution HR_trainrun --suffix final` | `map_plots/projection_heatmap_HR_final.png` (every modality × scenario × decade; dot = confident in > 50% of cells), `projection_top_changes_HR_final.png` |
+| Heatmap of all changes | `python experiments/plot_projection_summary.py --summary map_plots/hr_final_summary.csv --tag final` | `map_plots/projection_heatmap_HR_final.png` (every modality × scenario × decade; dot = confident in > 50% of cells), `projection_top_changes_HR_final.png` |
 | Quick-looks of existing maps | `python experiments/plot_quicklooks.py final_maps/*.nc [--plot total_abundance mess …]` | `<map>_<variable>.png` next to each map, with the stations |
+| Mean values, present and 4 futures | `python experiments/plot_mean_values.py --maps final_maps --tag final --out maps_mean_values` | one figure per trait, one row per period, a shared colour scale per modality |
+| Comparison with Chevalier et al. (2025) | `python experiments/compare_chevalier.py --map final_maps/HR_ECE_hist_final.nc` | spatial Spearman correlations with their maps (Section 5.5) |
+| Sensitivity and depth tests | `python experiments/analyze_projections.py --maps $MAPS/sensitivity/*.nc -o map_plots/sensitivity_summary.csv`, then `python experiments/plot_sensitivity.py --summaries map_plots/hr_final_summary.csv map_plots/sensitivity_summary.csv` | `map_plots/sensitivity_attribution.{png,csv}` (Section 5.6) |
 | Maps, paper layout | `python experiments/plot_paper_figures.py --map <map>.nc --field future\|change\|uncertainty\|change_uncertainty [--hatch] [--hatch_mess] --out map_plots/final` | posegrp, offspring development, substratum depth, indices (+ abundance for uncertainty). `--hatch`: change not confident; `--hatch_mess`: MESS < 0 |
 
 All map figures mark the sampled stations as white dots (`--no_stations` to hide them in the paper layout).
 `$MAPS` = `final_maps` (new maps are written to `/gpfs/scratch/acad/bsmfc/fadobbat/maps` first). For the version with natural variability, use
-`HR_ECE_ssp*_final_propagated_decadal.nc` and `--suffix final_propagated_decadal`.
+`HR_ECE_ssp*_final_propagated_decadal.nc` and `--tag final_propagated_decadal`.
 
 **Schoener's D** (Schoener 1968; Warren et al. 2008): overlap of the present and future maps of an output, both
 normalized to sum 1 over the cells, D = 1 − ½ Σ|pᵢ − qᵢ|. 1 = the same spatial pattern whatever the level. It shows
@@ -354,35 +366,68 @@ changes is more reliable than their size.
   ones that also **move in space** (D 0.70–0.79, SSP5-8.5 2090–2100) are mixed lecithotrophic and internal
   development, precocials, homogamy and protandry.
 
+### 5.5 Comparison with Chevalier et al. (2025)
+
+Chevalier et al. (*Sci. Rep.* 15:39076) mapped the same stations with a neural network and a GP regression, on the
+hindcast grid. Their saved maps (`FOLDER_CHEVALIER_MAPS`) are for another trait set (FunctCompoBIOT), so only
+spatial correlations are meaningful; modality-level comparisons mix different classification systems.
+[compare_chevalier.py](../experiments/compare_chevalier.py) takes, for every cell of their grid, our present map
+at the nearest wet cell (within 3 km; 15,541 cells of the NW shelf):
+- their bioturbation and bio-irrigation potentials vs our mi, ir, de and abundance: Spearman **0.39–0.51**;
+- their own NN and GPR maps agree at **0.53–0.56**, so our agreement with them is close to their two methods'
+  agreement with each other.
+
+Earlier, visually (Figs. 8–11 of the paper vs the same layout of our maps): opportunists and lecithotrophs at the
+hypoxic shelf edge, episodic species in the south, bio-irrigation in a coastal band. Their effect traits are absolute
+(density-weighted) values, ours are shares; they have no abundance map.
+
+### 5.6 Which input drives the change: sensitivity and depth tests (pending)
+
+`STAGE=sensitivity`: SSP5-8.5 2090–2100 with one input group changed at a time (temperature, its mean and its
+winter minimum alone, oxygen, sCSED, POC flux, light), the others at their present value. `STAGE=depth`: the model
+with the depth of the cell as a ninth input, fixed in the future: if warming still gives the same changes,
+temperature carries information beyond depth. Commands in Section 5.3. With the earlier hindcast model (LR
+bias-corrected inputs), temperature drove the epifauna / immobile / non-mixing shift and most of the abundance
+decline, oxygen added about −8% to abundance, and the warming effect survived depth; this is to be redone with this
+model, whose inputs now include the HR run's own oxygen decline.
+
 ---
 
 ## 6. How to run
 
-**Rule: nothing long or multi-core on the login node.** Everything goes through Slurm (account `bsmfc`); the
-launcher is [cluster/jobs/launch_hr_run.sh](../cluster/jobs/launch_hr_run.sh) (its header has every option). Python:
-`source ~/miniconda3/etc/profile.d/conda.sh && conda activate benthic`.
+**Rule: nothing long or multi-core on the login node.** Every computation is a Slurm job (account `bsmfc`,
+partition `debug`), submitted by [cluster/jobs/launch.sh](../cluster/jobs/launch.sh) (its header lists the stages).
+Python: `source ~/miniconda3/etc/profile.d/conda.sh && conda activate benthic`. Results (CSVs at the root, maps,
+figures, logs) are not versioned.
 
 ```
-OLD8="votemper_mean votemper_min dox_mean dox_min dox_std sCSED_mean botfluxPOC_mean par_mean"
-
 # 0. Once: copy the HR run from /CECI (login node)
 bash cluster/jobs/copy_hr_runs.sh
 
-# 1. Features and their sigma, 5 periods (debug, a few minutes)
-STAGE=features bash cluster/jobs/launch_hr_run.sh
+# 1. Features and their sigma, 5 periods (a few minutes)
+STAGE=features bash cluster/jobs/launch.sh
 
-# 2. Cross-validation of the model (debug, about 40 min)
-STAGE=cv NAME=gpc_hr_final SIGMA=0 INDEX_MODEL=beta FEATURES="$OLD8" bash cluster/jobs/launch_hr_run.sh
+# 2. Noise ceiling (login node, light)
+python experiments/run_ceiling.py
+
+# 3. Cross-validation (about 40 min), its checks, and the scores
+STAGE=cv bash cluster/jobs/launch.sh           # gpc_hr_final_*.csv
+STAGE=test bash cluster/jobs/launch.sh         # gpc_hr_final_test_*.csv
+STAGE=shuffle bash cluster/jobs/launch.sh      # gpc_hr_final_shuffle_*.csv
 python experiments/cv_scores.py gpc_hr_final
+python experiments/summarize_lengthscales.py gpc_hr_final
 
-# 3. Maps: present and 4 futures, with the propagated version (debug, about 20 min each)
-STAGE=maps TAG=final SIGMA=0 INDEX_MODEL=beta PROPAGATE=decadal FEATURES="$OLD8" bash cluster/jobs/launch_hr_run.sh
+# 4. Maps: present and 4 futures, with the propagated version (about 20 min each)
+STAGE=maps bash cluster/jobs/launch.sh
 
-# 4. Analysis and figures (login node, light): commands of Section 5.3
+# 5. Sensitivity and depth tests (9 maps)
+STAGE=sensitivity bash cluster/jobs/launch.sh
+STAGE=depth bash cluster/jobs/launch.sh
+
+# 6. Analysis and figures (login node, light): commands of Section 5.3
 ```
 
-The launcher refuses to overwrite: a CV run whose `<NAME>_traits.csv` exists, or maps whose
-`HR_ECE_hist_<TAG>.nc` exists, must get a new name.
+The launcher refuses to overwrite: set `NAME=` (CV stages) or `TAG=` (maps) for a new run.
 
 ---
 
@@ -413,25 +458,77 @@ The launcher refuses to overwrite: a CV run whose `<NAME>_traits.csv` exists, or
 | File | Role |
 |---|---|
 | [benthic/config/__init__.py](../benthic/config/__init__.py) | paths (`FOLDER_HR_RUNS`, `HR_PERIODS`, `FOLDER_RUN_FEATURES`, `FOLDER_MAPS`) |
-| [benthic/data/const.py](../benthic/data/const.py) | outputs and their groups |
+| [benthic/data/const.py](../benthic/data/const.py) | outputs and their groups; the inputs of the model (`MODEL_FEATURES`) |
 | [benthic/data/climate.py](../benthic/data/climate.py) | run variables, `read_run_features`, `run_station_features` |
+| [benthic/data/dataset.py](../benthic/data/dataset.py) | grouped folds (`input_groups`, `group_kfold`, `get_datasets`) |
+| [benthic/model.py](../benthic/model.py) | the model (`CONFIG`, `fit_classifier`, `predict_classifier`) and the sklearn reference |
+| [benthic/evaluation.py](../benthic/evaluation.py) | R² per trait, coverage, CRPS, noise ceiling |
+| [benthic/maps.py](../benthic/maps.py), [benthic/plots.py](../benthic/plots.py) | map prediction, extrapolation layers (MESS), quick-look plots |
 | [experiments/build_run_features.py](../experiments/build_run_features.py) | decadal inputs and σ from the daily run |
-| [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) | the model and its cross-validation |
+| [experiments/select_run_features.py](../experiments/select_run_features.py) | correlations and year-to-year noise of the candidate inputs |
+| [experiments/run_ceiling.py](../experiments/run_ceiling.py) | noise ceiling |
+| [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) | cross-validation, test folds, shuffle test |
 | [experiments/cv_scores.py](../experiments/cv_scores.py) | R² and RMSE per trait and output |
-| [experiments/run_map_hr.py](../experiments/run_map_hr.py) | maps (present, futures, propagated version, MESS) |
+| [experiments/summarize_lengthscales.py](../experiments/summarize_lengthscales.py) | which inputs every trait uses |
+| [experiments/run_map.py](../experiments/run_map.py) | maps (present, futures, propagated version, sensitivity test) |
 | [experiments/analyze_projections.py](../experiments/analyze_projections.py) | summary of the changes, Schoener's D, MESS statistics |
 | [experiments/plot_projection_summary.py](../experiments/plot_projection_summary.py) | heatmap and top changes |
+| [experiments/plot_mean_values.py](../experiments/plot_mean_values.py) | mean values of every trait, present and futures |
 | [experiments/plot_quicklooks.py](../experiments/plot_quicklooks.py) | quick-look PNGs of existing maps, with the stations |
 | [experiments/plot_paper_figures.py](../experiments/plot_paper_figures.py) | maps in the layout of Chevalier et al. (2025), values, changes, uncertainty |
-| [experiments/select_run_features.py](../experiments/select_run_features.py) | correlations between candidate inputs |
-| [cluster/jobs/launch_hr_run.sh](../cluster/jobs/launch_hr_run.sh) | launcher (features, CV, maps) |
+| [experiments/plot_sensitivity.py](../experiments/plot_sensitivity.py) | attribution of the change to its drivers |
+| [experiments/compare_chevalier.py](../experiments/compare_chevalier.py) | spatial correlation with the maps of Chevalier et al. (2025) |
+| [cluster/jobs/launch.sh](../cluster/jobs/launch.sh) | every computation as Slurm jobs |
 
-**Results**
+**Results** (not versioned)
 
 | Path | Content |
 |---|---|
 | `/gpfs/scratch/acad/bsmfc/fadobbat/run_features/*.nc` | decadal inputs and σ of the 5 periods |
-| `gpc_hr_final_*.csv` (repository root) | cross-validation: per output, per trait, per station (`_predictions.csv`), scores (`_scores.csv`) |
+| `gpc_hr_final_*.csv` (repository root) | cross-validation: per output, per trait, per fold, per station (`_predictions.csv`), lengthscales, scores |
+| `ceiling_traits.csv`, `ceiling_outputs.csv` | noise ceiling |
 | `final_maps/HR_ECE_*_final*.nc`, `final_maps/*.png` | final maps (1.4 GB) and their quick-looks |
 | `map_plots/` | summaries and figures |
-| `maps/` | quick-look PNGs of the maps |
+
+---
+
+## 9. Why these choices
+
+The experiments behind the model, in short. Runs before December used the hindcast inputs (11 inputs, 146 groups);
+their numbers are not comparable to Section 4 but the conclusions on the model carried over.
+
+1. **One model per trait, not a joint model.** An exact multitask GP on isometric log-ratios (learned task
+   covariance, optionally correlated noise) did not beat independent models, and log-ratios need a zero
+   replacement that distorts rare modalities.
+2. **A classifier rather than one regression per modality.** The softmax keeps compositions valid; the sklearn GP,
+   one output at a time, gives negative shares, and its effect traits converted to shares reach R² of −3 to −35.
+3. **Regularization, found with the shuffle test.** The first classifier fitted pure noise (training R² 0.25 on
+   shuffled outputs, sklearn 0.04; validation R² peaked after 100–150 steps). A learned per-station nugget collapsed
+   to τ ≈ 0.035 (N already absorbs station noise). What worked: lengthscales shared by the modalities of a trait,
+   a log-normal prior on them, and an **exponential** amplitude prior (a log-normal one around 1 forbade flat
+   functions and made up structure on noise): training R² on shuffled outputs 0.019 (sklearn 0.030). A narrower
+   prior (log-sd 0.3) gave nothing; a Student-t likelihood for abundance failed (exp of heavy tails).
+4. **Inputs** (CV on the HR run, 15 folds; R² over the 55 outputs):
+
+   | Inputs | σ in training | R² | sklearn |
+   |---|---|---|---|
+   | new7: means only, \|ρ\| < 0.9 (temperature, oxygen, hypoxia days, POC, PAR, POC flux, bottom stress) | yes / no | 0.261 / 0.265 | 0.273 |
+   | new7 + sCSED | no | 0.268 | 0.268 |
+   | **the 8 inputs of the model** | no | **0.285** | 0.293 |
+   | the 8 + salinity | no | 0.286 | 0.290 |
+   | the 8 + hypoxia days | no | 0.280 | 0.293 |
+   | the 8 | yes | 0.263 | 0.292 |
+
+   The minima and the oxygen variability carry skill that hypoxia days, POC and bottom stress don't replace;
+   salinity adds nothing (and was excluded by decision); sediment type was never used by any model.
+5. **No input uncertainty in training.** Giving the GP the year-to-year σ of every input (expected RBF kernel)
+   cost 0.02 in R² and lowered 12 of 17 traits, with no gain in coverage: it blurs exactly the minima, which have
+   the largest year-to-year σ (winter temperature: 0.83 of its spread across stations). The uncertainty is
+   propagated at prediction time instead (Section 5.2).
+6. **Beta likelihood for the indices.** As two-class compositions, de, mi, ir and dep had over-confident intervals
+   (coverage 0.83–0.87): binomial noise shrinks near 0 and 1. Beta and logit-Gaussian both fixed it (0.91–0.94)
+   with R² within ±0.02; Beta was kept (calibrated, CRPS as before, the standard model of a variable on [0, 1]).
+7. **Trained on the run's present, not on the hindcast.** Projecting a hindcast-trained model with the raw HR
+   futures mixed the climate signal with the run's offset from the reanalysis (winter oxygen minimum 167 in the
+   hindcast but already 126 in SSP1-2.6 2040–2050). Training on ECE_hist removes that offset; the cost in skill is
+   0.285 vs 0.308 R², from the change of training data, not of inputs.

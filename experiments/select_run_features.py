@@ -1,4 +1,4 @@
-r"""Script to choose the input features of the HR run (step 2, no training).
+r"""Script to measure the redundancy and the year-to-year noise of the candidate inputs of the HR run (no training).
 
 Reads the decadal features of ECE_hist (build_run_features.py) and measures, on the candidate
 features (all of the file except --exclude):
@@ -12,8 +12,9 @@ features (all of the file except --exclude):
        stations. Among the features of a too-strong pair, a non-mean statistic goes before a mean,
        then the most redundant one (highest mean |rho|) goes first; --keep features are never dropped.
 
-Writes <output>_correlation.csv (stations) and <output>_kept.csv (the reduced set, then used by
-cluster/jobs/launch_hr_run.sh). Run from the root of the repository:
+Writes <output>_correlation.csv (stations) and <output>_kept.csv (the reduced set). This set was a first
+candidate; the inputs of the model (MODEL_FEATURES of benthic/data/const.py) were then chosen by
+cross-validation among the candidate sets (docs/HR_MODEL.md). Light; from the root of the repository:
     python experiments/select_run_features.py
 """
 

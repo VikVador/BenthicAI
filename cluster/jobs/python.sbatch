@@ -3,15 +3,15 @@
 # Job parameters
 # --------------
 #SBATCH --account=bsmfc
-#SBATCH --job-name=MAP_HR
-#SBATCH --time=02:00:00
+#SBATCH --job-name=BENTHIC
+#SBATCH --time=01:30:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --partition=debug
 #
-# One map of experiments/run_map_hr.py; every argument after this script is passed to it
-# (written in FOLDER_MAPS of benthic/config). Submitted by launch_hr_run.sh.
+# One Python script of the repository: sbatch python.sbatch experiments/<script>.py [arguments].
+# Submitted by launch.sh, which sets the job name, logs and, if needed, the time and resources.
 #
 # ----
 # Main
@@ -21,4 +21,4 @@ source ~/miniconda3/etc/profile.d/conda.sh
 conda activate benthic
 
 cd ~/BenthicAI
-python experiments/run_map_hr.py --threads ${SLURM_CPUS_PER_TASK} "$@"
+python "$@" --threads ${SLURM_CPUS_PER_TASK}

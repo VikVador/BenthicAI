@@ -4,7 +4,7 @@ For every scenario and period of the HR run (FOLDER_HR_RUNS, HR_PERIODS of benth
 daily bottom fields (data_daily_<period>.nc) and computes, at every wet cell, for every year of the
 period (11 calendar years):
     - <short>_mean, <short>_std, <short>_min: mean, standard deviation and minimum of the daily values
-      over the year, for every variable of RUN_VARIABLES (salinity is not used, except with --salinity),
+      over the year, for every variable of RUN_VARIABLES,
     - hypoxia_days: number of days with bottom oxygen below HYPOXIA_THRESHOLD (62.5 mmol/m3),
     - hypoxia_days_log1p: log(1 + hypoxia_days) of every year (skewed: from 0 to 365 days a year).
 Every feature is then stored as its value, the mean over the years, and <feature>_sigma, the standard
@@ -16,10 +16,9 @@ Checks against the files of the run (printed, nothing is taken from them):
     - mean of every variable vs <variable>_overall_mean of decadal_stats/stats_month_<period>.nc (mean of the
       monthly means, so slightly different from the mean of the days: months have different lengths).
 
-Output: FOLDER_RUN_FEATURES/<scenario>_<period>.nc. With --salinity, vosaline (vosaline_bottom) is added and the
-file is <scenario>_<period>_salinity.nc: only for the test of what salinity was worth, not an input of the model. About 1 min per variable and period; run it as a
-job (cluster/jobs/run_features_job.sh). Run from the root of the repository:
-    python experiments/build_run_features.py [--scenarios ECE_hist ...] [--salinity]
+Output: FOLDER_RUN_FEATURES/<scenario>_<period>.nc. About 1 min per variable and period; run it as a job
+(STAGE=features bash cluster/jobs/launch.sh), or from the root of the repository:
+    python experiments/build_run_features.py [--scenarios ECE_hist ...]
 """
 
 import argparse
@@ -114,13 +113,12 @@ def build(scenario: str, period: str, variables: dict = RUN_VARIABLES) -> xr.Dat
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Decadal input features of the HR run with their year-to-year sigma.")
     parser.add_argument("--scenarios", nargs="+", default=list(HR_PERIODS), choices=list(HR_PERIODS))
-    parser.add_argument("--salinity", action="store_true", help="Add vosaline, written to <scenario>_<period>_salinity.nc.")
+    parser.add_argument("--threads", type=int, default=1, help="Unused (numpy only); accepted for the job file.")
     args = parser.parse_args()
-    variables = {**RUN_VARIABLES, "vosaline": "vosaline_bottom"} if args.salinity else RUN_VARIABLES
 
     FOLDER_RUN_FEATURES.mkdir(parents=True, exist_ok=True)
     for scenario in args.scenarios:
         for period in HR_PERIODS[scenario]:
-            path = FOLDER_RUN_FEATURES / f"{scenario}_{period}{'_salinity' if args.salinity else ''}.nc"
-            build(scenario, period, variables).to_netcdf(path)
+            path = FOLDER_RUN_FEATURES / f"{scenario}_{period}.nc"
+            build(scenario, period).to_netcdf(path)
             print(f"Written {path}\n", flush=True)

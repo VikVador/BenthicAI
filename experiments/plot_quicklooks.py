@@ -1,4 +1,4 @@
-r"""Script to redraw the quick-look PNGs of existing maps (run_map_hr.py), with the sampled stations marked.
+r"""Script to redraw the quick-look PNGs of existing maps (run_map.py), with the sampled stations marked.
 
 For every map and variable, writes <map>_<variable>.png next to the map (overwriting the quick-look of the map
 job), as the map jobs now do. Run from the root of the repository, e.g.
@@ -18,11 +18,11 @@ from pathlib import Path
 
 # isort: split
 from benthic.config import PATH_DATASET_COORDINATES
-from benthic.diagnostics.plot_debug import plot_maps, plot_stations
+from benthic.plots import plot_maps, plot_stations
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Quick-look PNGs of maps, with the stations.")
-    parser.add_argument("maps", nargs="+", help="NetCDF maps of run_map_hr.py.")
+    parser.add_argument("maps", nargs="+", help="NetCDF maps of run_map.py.")
     parser.add_argument("--plot", nargs="*", default=["total_abundance", "nn_distance_ratio"], help="Variables to plot.")
     args = parser.parse_args()
 
