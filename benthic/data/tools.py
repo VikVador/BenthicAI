@@ -10,6 +10,7 @@ from benthic.data.const import (
     OUTPUT_PROPORTION_GROUPS,
 )
 
+
 class Statistics:
     r"""Standardization utility for numpy arrays."""
 
@@ -76,7 +77,10 @@ def check_output_groups(y: np.ndarray, tol: float = 1e-3) -> np.ndarray:
 
     # Effect groups (Effect_mod) all sum to the same station total
     effect_sums = np.stack(
-        [y[:, [index[m] for m in modalities]].sum(axis=1) for modalities in OUTPUT_EFFECT_GROUPS.values()],
+        [
+            y[:, [index[m] for m in modalities]].sum(axis=1)
+            for modalities in OUTPUT_EFFECT_GROUPS.values()
+        ],
         axis=1,
     )
     total = effect_sums.mean(axis=1)
@@ -96,6 +100,8 @@ def check_output_groups(y: np.ndarray, tol: float = 1e-3) -> np.ndarray:
     for name in OUTPUT_INDEPENDENT_VARIABLES:
         values = y[:, index[name]]
         if values.min() < -tol or values.max() > 1 + tol:
-            raise ValueError(f"'{name}' is outside [0, 1] (range {values.min():.3f} to {values.max():.3f}).")
+            raise ValueError(
+                f"'{name}' is outside [0, 1] (range {values.min():.3f} to {values.max():.3f})."
+            )
 
     return total
