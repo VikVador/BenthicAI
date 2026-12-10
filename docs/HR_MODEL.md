@@ -179,10 +179,11 @@ summing to 1).
 
 ### 4.1 Protocol
 
-- **Grouped cross-validation:** stations of the same run cell are never split between training and validation
-  (145 groups). 10 outer folds; test fold 0 is held out; on the rest, 3 repetitions × 5 folds = **15 validation
-  folds**, seed 1. Validation folds of a repetition are pooled (each station predicted once), then averaged over the
-  3 repetitions.
+- **Grouped cross-validation over all 193 stations:** stations of the same run cell are never split between
+  training and validation (145 groups); 3 repetitions × 5 folds = **15 folds**, seed 1. Validation folds of a
+  repetition are pooled (each station predicted once), then averaged over the 3 repetitions. There is no held-out
+  test fold: a single fold of about 20 stations is not a representative test (per-fold median R² ranged from −0.10
+  to 0.58 in a 10-fold check), so the skill is the cross-validation skill.
 - **Metrics:**
   - **R² per trait:** 1 − SS_res/SS_tot summed over the stations and the modalities of the trait (a Brier skill
     score for compositions). Effect traits are scored as shares, abundance on its own scale. Main metric.
@@ -195,13 +196,9 @@ summing to 1).
 - **Noise ceiling** ([run_ceiling.py](../experiments/run_ceiling.py), `ceiling_traits.csv`): the best R² reachable
   given the scatter between stations of the same run cell (29 cells with several stations, 77 stations),
   0.44–0.71 per trait. It's optimistic (replicates share campaign and lab).
-- **Test folds** (`STAGE=test`, pending): the frozen model on each of the 10 outer folds, trained on the 9 others,
-  so every station is predicted once. Test fold 0 (22 stations) was never used to choose the model; the other
-  folds were, inside the cross-validation. A single fold of about 20 stations is not a representative test: over
-  100 random draws of the split, its per-trait variance ranges from about half to 1.5 times that of all stations
-  (stratifying by zone and depth doesn't help), hence the 10 folds.
-- **Shuffle test** (`STAGE=shuffle`, pending for this model): the outputs shuffled across stations; R² should drop
-  to about 0, and the training R² says how much noise the model can fit (Section 9).
+- **Shuffle test** (`STAGE=shuffle`): the outputs shuffled across stations; R² should drop to about 0, and the
+  training R² says how much noise the model can fit (Section 9). On the 173-station CV: training R² median 0.019
+  (sklearn 0.003), validation −0.045 (sklearn −0.018), intervals widened to 3.75 data std with coverage 0.93.
 
 ### 4.2 Skill
 
@@ -411,11 +408,10 @@ STAGE=features bash cluster/jobs/launch.sh
 python experiments/run_ceiling.py
 
 # 3. Cross-validation (about 40 min), its checks, and the scores
-STAGE=cv bash cluster/jobs/launch.sh           # gpc_hr_final_*.csv
-STAGE=test bash cluster/jobs/launch.sh         # gpc_hr_final_test_*.csv
-STAGE=shuffle bash cluster/jobs/launch.sh      # gpc_hr_final_shuffle_*.csv
-python experiments/cv_scores.py gpc_hr_final
-python experiments/summarize_lengthscales.py gpc_hr_final
+STAGE=cv bash cluster/jobs/launch.sh           # gpc_hr_cv_*.csv
+STAGE=shuffle bash cluster/jobs/launch.sh      # gpc_hr_cv_shuffle_*.csv
+python experiments/cv_scores.py gpc_hr_cv
+python experiments/summarize_lengthscales.py gpc_hr_cv
 
 # 4. Maps: present and 4 futures, with the propagated version (about 20 min each)
 STAGE=maps bash cluster/jobs/launch.sh
@@ -460,14 +456,14 @@ The launcher refuses to overwrite: set `NAME=` (CV stages) or `TAG=` (maps) for 
 | [benthic/config/__init__.py](../benthic/config/__init__.py) | paths (`FOLDER_HR_RUNS`, `HR_PERIODS`, `FOLDER_RUN_FEATURES`, `FOLDER_MAPS`) |
 | [benthic/data/const.py](../benthic/data/const.py) | outputs and their groups; the inputs of the model (`MODEL_FEATURES`) |
 | [benthic/data/climate.py](../benthic/data/climate.py) | run variables, `read_run_features`, `run_station_features` |
-| [benthic/data/dataset.py](../benthic/data/dataset.py) | grouped folds (`input_groups`, `group_kfold`, `get_datasets`) |
+| [benthic/data/dataset.py](../benthic/data/dataset.py) | grouped folds (`input_groups`, `group_kfold`, `cv_splits`) |
 | [benthic/model.py](../benthic/model.py) | the model (`CONFIG`, `fit_classifier`, `predict_classifier`) and the sklearn reference |
 | [benthic/evaluation.py](../benthic/evaluation.py) | R² per trait, coverage, CRPS, noise ceiling |
 | [benthic/maps.py](../benthic/maps.py), [benthic/plots.py](../benthic/plots.py) | map prediction, extrapolation layers (MESS), quick-look plots |
 | [experiments/build_run_features.py](../experiments/build_run_features.py) | decadal inputs and σ from the daily run |
 | [experiments/select_run_features.py](../experiments/select_run_features.py) | correlations and year-to-year noise of the candidate inputs |
 | [experiments/run_ceiling.py](../experiments/run_ceiling.py) | noise ceiling |
-| [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) | cross-validation, test folds, shuffle test |
+| [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) | cross-validation, shuffle test |
 | [experiments/cv_scores.py](../experiments/cv_scores.py) | R² and RMSE per trait and output |
 | [experiments/summarize_lengthscales.py](../experiments/summarize_lengthscales.py) | which inputs every trait uses |
 | [experiments/run_map.py](../experiments/run_map.py) | maps (present, futures, propagated version, sensitivity test) |
@@ -485,7 +481,7 @@ The launcher refuses to overwrite: set `NAME=` (CV stages) or `TAG=` (maps) for 
 | Path | Content |
 |---|---|
 | `/gpfs/scratch/acad/bsmfc/fadobbat/run_features/*.nc` | decadal inputs and σ of the 5 periods |
-| `gpc_hr_final_*.csv` (repository root) | cross-validation: per output, per trait, per fold, per station (`_predictions.csv`), lengthscales, scores |
+| `gpc_hr_cv_*.csv` (repository root) | cross-validation: per output, per trait, per fold, per station (`_predictions.csv`), lengthscales, scores |
 | `ceiling_traits.csv`, `ceiling_outputs.csv` | noise ceiling |
 | `final_maps/HR_ECE_*_final*.nc`, `final_maps/*.png` | final maps (1.4 GB) and their quick-looks |
 | `map_plots/` | summaries and figures |

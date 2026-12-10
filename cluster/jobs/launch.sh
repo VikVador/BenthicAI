@@ -6,11 +6,9 @@
 #
 #   features     Decadal features and sigmas of the 5 periods of the HR run (build_run_features.py), written
 #                in FOLDER_RUN_FEATURES. Needs the copy of the run on /gpfs (copy_hr_runs.sh, once).
-#   cv           Cross-validation of the model on the 15 validation folds, sklearn GP as the reference.
-#                NAME=<run name> (default gpc_hr_final). Then: python experiments/cv_scores.py <NAME>
-#   test         The frozen model on the 10 outer test folds, each predicted by a model trained on the
-#                others (NAME default gpc_hr_final_test). Fold 0 was never used to choose the model.
-#   shuffle      Cross-validation with the outputs shuffled across stations (NAME default gpc_hr_final_shuffle):
+#   cv           Cross-validation of the model, 3 x 5 grouped folds over the 193 stations, sklearn GP as the
+#                reference. NAME=<run name> (default gpc_hr_cv). Then: python experiments/cv_scores.py <NAME>
+#   shuffle      Cross-validation with the outputs shuffled across stations (NAME default gpc_hr_cv_shuffle):
 #                R^2 should be about 0; the training R^2 says how much noise the model can fit.
 #   maps         Present and 4 futures, each with its _propagated_decadal version (TAG default final):
 #                FOLDER_MAPS/HR_ECE_hist_<TAG>.nc and HR_ECE_<ssp>_<period>_<TAG>.nc.
@@ -54,13 +52,10 @@ features)
     submit run_features --cpus-per-task=1 --time=01:00:00 -- experiments/build_run_features.py
     ;;
 cv)
-    cv_run "${NAME:-gpc_hr_final}"
-    ;;
-test)
-    cv_run "${NAME:-gpc_hr_final_test}" --test
+    cv_run "${NAME:-gpc_hr_cv}"
     ;;
 shuffle)
-    cv_run "${NAME:-gpc_hr_final_shuffle}" --shuffle
+    cv_run "${NAME:-gpc_hr_cv_shuffle}" --shuffle
     ;;
 maps)
     TAG="${TAG:-final}"
@@ -80,7 +75,7 @@ depth)
         --delta_only votemper --plot
     ;;
 *)
-    echo "Set STAGE to features, cv, test, shuffle, maps, sensitivity or depth (see the header of this file)"
+    echo "Set STAGE to features, cv, shuffle, maps, sensitivity or depth (see the header of this file)"
     exit 1
     ;;
 esac

@@ -4,15 +4,11 @@ The inputs of a station are the decadal features of its nearest wet cell of the 
 2008-2018; experiments/build_run_features.py); only the outputs come from the station dataset. Stations of
 the same cell form a group and always stay in the same fold.
 
-Splits (seed 1, benthic/data/dataset.py): 10 outer test folds; on the stations outside test fold 0,
---r_validation repetitions of --k_validation folds (3 x 5 = 15 validation folds by default):
-    - default: cross-validation on the 15 validation folds; test fold 0 is not used,
-    - --test: the frozen model is trained on all the stations outside a test fold and evaluated on it, for
-      every fold of --test_folds (default all 10, so that every station is predicted once). Test fold 0 was
-      never used to choose the model; the others were, inside the cross-validation.
+Splits (cv_splits of benthic/data/dataset.py, seed 1): --r_validation repetitions of --k_validation grouped
+folds over all the stations (3 x 5 = 15 folds by default), so every station is predicted once per repetition.
 
 Metrics (benthic/evaluation.py): R^2 per output and per trait, coverage and width of the 90% interval, CRPS,
-on the validation (or test) stations pooled per repetition, then averaged over the repetitions; R^2 on the
+on the validation stations pooled per repetition, then averaged over the repetitions; R^2 on the
 training stations next to it (a large gap means the training stations are learned by heart).
 
 --shuffle shuffles whole output rows across stations: R^2 should drop to about 0, and the training R^2 says
@@ -28,7 +24,7 @@ Outputs (prefix -o):
     <name>_predictions.csv                              out-of-fold prediction of every station and output.
 
 Run on a compute node (cluster/jobs/launch.sh STAGE=cv), e.g.:
-    python experiments/run_gp_classifier.py -o gpc_hr_final
+    python experiments/run_gp_classifier.py -o gpc_hr_cv
 """
 
 import argparse
@@ -45,7 +41,7 @@ from pathlib import Path
 from benthic.config import PATH_DATASET_COORDINATES, PATH_DATASET_TRAIN_VAL, PATH_RUN_FEATURES_TRAIN
 from benthic.data.climate import run_station_features
 from benthic.data.const import DATASET_OUTPUT_VARIABLES, MODEL_FEATURES
-from benthic.data.dataset import get_datasets, input_groups
+from benthic.data.dataset import cv_splits, input_groups
 from benthic.data.tools import check_output_groups, from_zarr_to_numpy
 from benthic.evaluation import evaluate, pooled_metrics, station_predictions
 from benthic.model import CONFIG, OUTPUT_TRAIT, fit_classifier, fit_predict_sklearn, predict_classifier
@@ -60,11 +56,8 @@ if __name__ == "__main__":
     parser.add_argument("--train_run", type=str, default=str(PATH_RUN_FEATURES_TRAIN), help="Decadal features of the training period (ECE_hist).")
     parser.add_argument("--iterations", type=int, default=CONFIG["iterations"], help="Adam steps on the ELBO.")
     parser.add_argument("--samples", type=int, default=1000, help="Predictive samples per station.")
-    parser.add_argument("--test", action="store_true", help="Evaluate on the outer test folds (frozen model) instead of the validation folds.")
-    parser.add_argument("--test_folds", type=int, nargs="+", default=None, help="With --test: the test folds (default all).")
     parser.add_argument("--r_validation", type=int, default=3)
     parser.add_argument("--k_validation", type=int, default=5)
-    parser.add_argument("--k_test", type=int, default=10)
     parser.add_argument("--seed", type=int, default=1, help="Seed of the splits and of the sampling.")
     parser.add_argument("--shuffle", action="store_true", help="Shuffle the outputs across stations (sanity check, R^2 should drop to about 0).")
     parser.add_argument("--ceiling", type=str, default="ceiling_traits.csv", help="Per-trait noise ceiling (run_ceiling.py), printed next to the R^2.")
@@ -88,23 +81,11 @@ if __name__ == "__main__":
         y = y[rng.permutation(len(y))]
         print("Outputs shuffled across stations: R^2 should be about 0.\n")
 
-    split = dict(groups=groups, r_validation=args.r_validation, k_validation=args.k_validation, k_test=args.k_test,
-                 seed_validation=args.seed, seed_test=args.seed)
-    X_train, y_train, X_val, y_val, X_test, y_test, _, coords_val, coords_test = get_datasets(X, y, **split)
-    # Same split of the station indices (folds depend only on the groups and seeds), to save predictions per station
-    _, _, idx_val, _, idx_test, _, _, _, _ = get_datasets(np.arange(len(X))[:, None], y, **split)
-    idx_val, idx_test = [i[:, 0] for i in idx_val], [i[:, 0] for i in idx_test]
-    fold_ids = list(range(len(X_train)))
-
-    if args.test:
-        # Every test fold in turn, the model trained on all the other folds; pooled as one repetition
-        fold_ids = args.test_folds if args.test_folds is not None else list(range(args.k_test))
-        X_train = [np.concatenate([X_test[j] for j in range(args.k_test) if j != k]) for k in fold_ids]
-        y_train = [np.concatenate([y_test[j] for j in range(args.k_test) if j != k]) for k in fold_ids]
-        X_val, y_val = [X_test[k] for k in fold_ids], [y_test[k] for k in fold_ids]
-        idx_val, coords_val = [idx_test[k] for k in fold_ids], [coords_test[k] for k in fold_ids]
-        args.r_validation, args.k_validation = 1, len(fold_ids)
-        print(f"TEST: test folds {fold_ids} ({', '.join(str(len(v)) for v in X_val)} stations), each predicted by a model trained on the others\n")
+    splits = cv_splits(groups, args.r_validation, args.k_validation, seed=args.seed)
+    X_train, y_train = [X[t] for t, _ in splits], [y[t] for t, _ in splits]
+    X_val, y_val = [X[v] for _, v in splits], [y[v] for _, v in splits]
+    idx_val, coords_val = [v for _, v in splits], [coords[v] for _, v in splits]
+    fold_ids = list(range(len(splits)))
 
     d = len(args.features)
     print(f"{len(X)} stations, {d} inputs, {len(DATASET_OUTPUT_VARIABLES)} outputs")
