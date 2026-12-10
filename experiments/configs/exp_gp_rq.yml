@@ -1,0 +1,55 @@
+# ====================================
+#         B E N T H I C   A I
+# ====================================
+#
+Cluster:
+
+  Train:
+    "account"   : ["bsmfc"]
+    "cpus"      : [1]                  
+    "ram"       : ["1GB"]      
+    "partition" : ["batch"]
+    "time"      : ["00:02:30"]
+
+  Evaluate:
+    "account"   : ["bsmfc"]
+    "cpus"      : [1]                  
+    "ram"       : ["1GB"]      
+    "partition" : ["batch"]
+    "time"      : ["00:05:00"]
+
+Training:
+
+  config_wandb:
+    "team":    ["benthicAI"]
+    "project": ["gp_per_var_classifier_test1"]
+    "mode":    ["online"]
+
+  config_dataset:
+    "r_validation":    [1]
+    "k_validation":    [5]
+    "k_test":          [10]
+    "seed_validation": [1]
+    "seed_test":       [1] 
+
+  config_model:
+    "model_type": ["gp"] # Choose one of "gp" or "nn"
+
+  config_gp:
+    "n_restarts_optimizer": [1]
+    "kernel_family":        ["RationalQuadratic"]
+    "scale":                [2.0]
+    "scale_bounds":         [[1e-3, 1e3]]
+    "length_scale":         [3.0]
+    "length_scale_bounds":  [[1e-2, 10.0]]
+    "noise_level":          [1e-3]
+    "noise_level_bounds":   [[1e-6, 1]]
+    "rq_alpha":             [0.1]
+    "zero_classifier_threshold": [0.2]
+
+
+  config_nn:
+    "epochs":        [100]
+    "learning_rate": [0.001]
+    "layers":        [[4, 4]]
+    "dropout":       [0.1]

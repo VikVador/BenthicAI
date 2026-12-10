@@ -9,3 +9,9 @@ cd ../../
 
 # Watching the job status
 watch squeue --me
+
+
+d
+# layers
+# heads - d/64 
+#Adam W

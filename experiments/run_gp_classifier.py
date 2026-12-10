@@ -24,7 +24,14 @@ Two options reduce the flexibility that lets the model learn the training statio
       default, on standardized inputs) and on the amplitudes (median --outputscale_prior), with
       log-standard deviation --prior_width. The hyperparameters are then MAP estimates instead of
       maximum likelihood: short lengthscales and large amplitudes (wiggly functions) need more
-      evidence from the data. Hyperparameters start at the prior medians.
+      evidence from the data. Hyperparameters start at the prior medians. With
+      --outputscale_prior_type exponential, the amplitude prior is exponential with mean
+      --outputscale_prior instead: largest at 0, so a trait without signal can become flat.
+
+--features selects the inputs (default DATASET_INPUT_FEATURES), e.g. to swap salinity for bathymetry.
+log(total) has a Gaussian likelihood, or with --abundance_likelihood studentt a Student-t one
+(learned degrees of freedom), so that a few stations with very low abundance do not pull the
+whole function.
 
 Inference is variational, with all distinct training inputs as inducing points (no sparse
 approximation). Predictions are samples: q from the latent GPs, then observed proportions
@@ -39,7 +46,36 @@ The uncertainty is reported as the mean width of the 90% interval, divided by th
 
 With --wandb_mode online, every fold is a WandB run (grouped by --output) with, for every trait,
 the learning curves (loss, R^2 on training and validation every --log_every steps) and the final
-lengthscales, and a last run holds the summary tables. The test folds are never used.
+lengthscales, and a last run holds the summary tables.
+
+The test folds are never used, except with --final: the models are then trained once on all the
+stations outside test fold 0 and evaluated on test fold 0 (the "validation" columns of the
+tables and CSVs are then test fold 0). Run it once, with the frozen configuration.
+
+--train_run <features>.nc (build_run_features.py, PATH_RUN_FEATURES_TRAIN for ECE_hist) trains (and
+evaluates) on the decadal features of the HR run: the inputs of a station are those of its nearest wet
+cell of the run, and nothing else (only the outputs come from the dataset). Stations of the same cell stay
+in the same fold. The same model then maps the futures of the run (run_map_hr.py).
+
+--input_sigma (with --train_run) gives the classifier the year-to-year uncertainty of every input: a
+station is a Gaussian N(x, diag(sigma^2)) instead of a point, and the RBF kernel is averaged over the two
+Gaussians (expected kernel, closed form):
+    k(i, j) = prod_d l_d / sqrt(l_d^2 + s_id^2 + s_jd^2) * exp(-1/2 sum_d (x_id - x_jd)^2 / (l_d^2 + s_id^2 + s_jd^2))
+so a noisy input both lowers the covariance between stations and blurs the distances along it. The
+variance of a station with itself stays the amplitude (k(i, i) = 1). The inducing points are the distinct
+training inputs without noise. The sklearn GP does not use sigma (reference).
+
+--index_model chooses the model of the independent indices (de, mi, ir, dep, already scaled to [0, 1]):
+    - classifier (default): two classes [v, 1 - v], like a trait (softmax, multinomial with N trials),
+    - gaussian: one GP on logit(v) with a Gaussian likelihood (noise learned), like log(total),
+    - beta: one GP with a Beta likelihood, mean sigmoid(f) and precision phi learned.
+For gaussian and beta, v is first squeezed into (0, 1) as (v (n - 1) + 1/2) / n (n training stations,
+Smithson & Verkuilen 2006), and predictions are mapped back and clipped to [0, 1]. The classifier assumes
+binomial noise v (1 - v) / N, which shrinks near 0 and 1; the two others learn the noise.
+
+<output>_predictions.csv holds the out-of-fold prediction of every validation station (one row per
+model, fold, station and output, with lat, lon, depth, observed, predicted mean and 90% interval), plus
+total_abundance and the effect shares. experiments/plot_station_comparison.py maps the errors.
 """
 
 import argparse
@@ -55,7 +91,7 @@ import xarray as xr
 from pathlib import Path
 
 # isort: split
-from benthic.config import PATH_DATASET_TRAIN_VAL
+from benthic.config import PATH_DATASET_COORDINATES, PATH_DATASET_TRAIN_VAL
 from benthic.data.const import (
     DATASET_INPUT_FEATURES,
     DATASET_INPUT_VARIABLES,
@@ -64,6 +100,8 @@ from benthic.data.const import (
     OUTPUT_INDEPENDENT_VARIABLES,
     OUTPUT_PROPORTION_GROUPS,
 )
+from benthic.config import PATH_RUN_FEATURES_TRAIN
+from benthic.data.climate import run_station_features
 from benthic.data.dataset import get_datasets, input_groups
 from benthic.data.tools import (
     Statistics,
@@ -128,6 +166,39 @@ def dispersion(p: np.ndarray, groups: np.ndarray, max_trials: float) -> float:
 # ===================
 #        MODEL
 # ===================
+class UncertainInputRBFKernel(gpytorch.kernels.Kernel):
+    r"""RBF kernel averaged over Gaussian noise of the inputs (see the module docstring).
+
+    The inputs are [x, sigma]: the first half of the columns are the values, the second half their
+    standard deviations, on the same (standardized) scale; ard_num_dims is the number of values.
+    """
+
+    has_lengthscale = True
+
+    def __init__(self, ard_num_dims: int, **kwargs):
+        super().__init__(ard_num_dims=ard_num_dims, **kwargs)
+        # One lengthscale per value, but the inputs have twice as many columns (values and sigmas)
+        self.ard_num_dims = 2 * ard_num_dims
+
+    def forward(self, x1, x2, diag=False, **params):
+        d = x1.shape[-1] // 2
+        if diag:
+            shape = torch.broadcast_shapes(self.batch_shape, x1.shape[:-2]) + x1.shape[-2:-1]
+            return torch.ones(shape, dtype=x1.dtype, device=x1.device)
+        l2 = self.lengthscale.pow(2)  # (*batch, 1, d)
+        exponent, log_prefactor = 0, 0
+        for j in range(d):  # one input at a time: (n1, n2) tensors instead of (n1, n2, d)
+            v = l2[..., j].unsqueeze(-1) + x1[..., d + j].pow(2).unsqueeze(-1) + x2[..., d + j].pow(2).unsqueeze(-2)
+            exponent = exponent + (x1[..., j].unsqueeze(-1) - x2[..., j].unsqueeze(-2)).pow(2) / v
+            log_prefactor = log_prefactor + 0.5 * torch.log(l2[..., j].unsqueeze(-1) / v)
+        covariance = torch.exp(log_prefactor - 0.5 * exponent)
+        if x1.shape == x2.shape and torch.equal(x1, x2):
+            # Same stations: a station is perfectly correlated with itself, whatever its noise
+            eye = torch.eye(x1.shape[-2], dtype=x1.dtype, device=x1.device)
+            covariance = covariance * (1 - eye) + eye
+        return covariance
+
+
 class LatentGP(gpytorch.models.ApproximateGP):
     r"""num_latents independent GPs, variational with inducing points fixed at the inputs.
 
@@ -135,11 +206,14 @@ class LatentGP(gpytorch.models.ApproximateGP):
     ARD lengthscales; otherwise each latent has its own.
 
     Arguments:
-        priors: Optional (lengthscale median, outputscale median, log-standard deviation) of
-                log-normal priors on the hyperparameters, which also start at the medians.
+        priors: Optional (lengthscale median, outputscale median, log-standard deviation, outputscale
+                prior type) of the priors on the hyperparameters, which also start at the medians.
+                The lengthscale prior is log-normal; the outputscale one log-normal or exponential
+                (then with mean the given median).
     """
 
-    def __init__(self, inducing_points: torch.Tensor, num_latents: int, kernel: str, share_kernel: bool = False, priors: tuple | None = None):
+    def __init__(self, inducing_points: torch.Tensor, num_latents: int, kernel: str, share_kernel: bool = False, priors: tuple | None = None,
+                 input_sigma: bool = False):
         batch = torch.Size([num_latents])
         distribution = gpytorch.variational.CholeskyVariationalDistribution(len(inducing_points), batch_shape=batch)
         strategy = gpytorch.variational.IndependentMultitaskVariationalStrategy(
@@ -153,14 +227,21 @@ class LatentGP(gpytorch.models.ApproximateGP):
         )
         super().__init__(strategy)
 
-        num_inputs = inducing_points.shape[1]
+        num_inputs = inducing_points.shape[1] // 2 if input_sigma else inducing_points.shape[1]
         base_batch = torch.Size([]) if share_kernel else batch
         lengthscale_prior = outputscale_prior = None
         if priors is not None:
-            lengthscale, outputscale, width = priors
+            lengthscale, outputscale, width, outputscale_type = priors
             lengthscale_prior = gpytorch.priors.LogNormalPrior(float(np.log(lengthscale)), width)
-            outputscale_prior = gpytorch.priors.LogNormalPrior(float(np.log(outputscale)), width)
-        if kernel == "rbf":
+            if outputscale_type == "exponential":
+                outputscale_prior = gpytorch.priors.GammaPrior(1.0, 1.0 / outputscale)
+            else:
+                outputscale_prior = gpytorch.priors.LogNormalPrior(float(np.log(outputscale)), width)
+        if input_sigma:
+            if kernel != "rbf":
+                raise ValueError("--input_sigma needs --kernel rbf")
+            base = UncertainInputRBFKernel(ard_num_dims=num_inputs, batch_shape=base_batch, lengthscale_prior=lengthscale_prior)
+        elif kernel == "rbf":
             base = gpytorch.kernels.RBFKernel(ard_num_dims=num_inputs, batch_shape=base_batch, lengthscale_prior=lengthscale_prior)
         else:
             base = gpytorch.kernels.MaternKernel(nu=2.5, ard_num_dims=num_inputs, batch_shape=base_batch, lengthscale_prior=lengthscale_prior)
@@ -203,6 +284,69 @@ class SoftLabelLikelihood(gpytorch.likelihoods.Likelihood):
         return self.num_trials * (observations * torch.log_softmax(f, dim=-1)).sum(dim=-1).mean(dim=0)
 
 
+class StudentTNoiseLikelihood(gpytorch.likelihoods.Likelihood):
+    r"""Student-t noise y = f + scale * t_df, with scale and df > 2 learned.
+
+    The expectation over q(f) is a Monte Carlo average over num_samples draws.
+    """
+
+    def __init__(self, num_samples: int, scale_init: float = 0.5, df_init: float = 4.0):
+        super().__init__()
+        self.num_samples = num_samples
+        # softplus(raw) = scale_init, 2 + softplus(raw) = df_init
+        self.raw_scale = torch.nn.Parameter(torch.tensor(float(np.log(np.expm1(scale_init)))))
+        self.raw_df = torch.nn.Parameter(torch.tensor(float(np.log(np.expm1(df_init - 2)))))
+
+    @property
+    def scale(self) -> torch.Tensor:
+        return torch.nn.functional.softplus(self.raw_scale)
+
+    @property
+    def df(self) -> torch.Tensor:
+        return 2 + torch.nn.functional.softplus(self.raw_df)
+
+    def forward(self, function_samples, *args, **kwargs):
+        return torch.distributions.StudentT(self.df, function_samples, self.scale)
+
+    def expected_log_prob(self, observations, function_dist, *args, **kwargs):
+        f = function_dist.rsample(torch.Size([self.num_samples]))
+        return self.forward(f).log_prob(observations).sum(-1).mean(0)
+
+
+class BetaNoiseLikelihood(gpytorch.likelihoods.Likelihood):
+    r"""Beta(mu phi, (1 - mu) phi) with mu = sigmoid(f) and precision phi learned (Var = mu (1 - mu) / (1 + phi)).
+
+    The expectation over q(f) is a Monte Carlo average over num_samples draws.
+    """
+
+    def __init__(self, num_samples: int, precision_init: float = 10.0):
+        super().__init__()
+        self.num_samples = num_samples
+        self.raw_precision = torch.nn.Parameter(torch.tensor(float(np.log(np.expm1(precision_init)))))
+
+    @property
+    def precision(self) -> torch.Tensor:
+        return torch.nn.functional.softplus(self.raw_precision)
+
+    def forward(self, function_samples, *args, **kwargs):
+        mu = torch.sigmoid(function_samples).clamp(1e-6, 1 - 1e-6)
+        return torch.distributions.Beta(mu * self.precision, (1 - mu) * self.precision)
+
+    def expected_log_prob(self, observations, function_dist, *args, **kwargs):
+        f = function_dist.rsample(torch.Size([self.num_samples]))
+        return self.forward(f).log_prob(observations).sum(-1).mean(0)
+
+
+def squeeze(v: np.ndarray, n: int) -> np.ndarray:
+    r"""Values of [0, 1] moved into (0, 1): (v (n - 1) + 1/2) / n."""
+    return (np.clip(v, 0, 1) * (n - 1) + 0.5) / n
+
+
+def unsqueeze(v: np.ndarray, n: int) -> np.ndarray:
+    r"""Inverse of squeeze, clipped to [0, 1]."""
+    return np.clip((v * n - 0.5) / (n - 1), 0, 1)
+
+
 def fit_latent_gp(X: np.ndarray, target: np.ndarray, likelihood, mean_init: np.ndarray, args, callback=None) -> tuple:
     r"""Maximize the ELBO of a LatentGP with one latent per column of target.
 
@@ -213,12 +357,18 @@ def fit_latent_gp(X: np.ndarray, target: np.ndarray, likelihood, mean_init: np.n
         model, likelihood (in eval mode) and the final loss (negative ELBO per station).
     """
     X, target = torch.as_tensor(X), torch.as_tensor(target)
-    inducing_points = torch.as_tensor(np.unique(X.numpy(), axis=0))
+    input_sigma = getattr(args, "input_sigma", False)
+    num_inputs = X.shape[1] // 2 if input_sigma else X.shape[1]
+    inducing_points = np.unique(X.numpy()[:, :num_inputs], axis=0)
+    if input_sigma:  # the inducing points are exact inputs (no noise)
+        inducing_points = np.concatenate([inducing_points, np.zeros_like(inducing_points)], axis=1)
+    inducing_points = torch.as_tensor(inducing_points)
     priors = None
     if args.priors:
-        lengthscale = args.lengthscale_prior if args.lengthscale_prior > 0 else np.sqrt(X.shape[1])
-        priors = (lengthscale, args.outputscale_prior, args.prior_width)
-    model = LatentGP(inducing_points, target.shape[1], args.kernel, share_kernel=args.share_kernel == "trait", priors=priors).double()
+        lengthscale = args.lengthscale_prior if args.lengthscale_prior > 0 else np.sqrt(num_inputs)
+        priors = (lengthscale, args.outputscale_prior, args.prior_width, args.outputscale_prior_type)
+    model = LatentGP(inducing_points, target.shape[1], args.kernel, share_kernel=args.share_kernel == "trait", priors=priors,
+                     input_sigma=input_sigma).double()
     likelihood = likelihood.double()
     model.mean_module.raw_constant.data.copy_(torch.as_tensor(mean_init))
 
@@ -262,38 +412,70 @@ def learning_curve(name: str, X_train, target_train, X_val, target_val, link):
     return callback
 
 
-def log_lengthscales(name: str, model):
+def log_lengthscales(name: str, model, features: list):
     r"""Final lengthscale of every input (mean over the latents) in the WandB summary. Short = the input matters."""
-    lengthscale = model.covar_module.base_kernel.lengthscale.detach().numpy().reshape(-1, len(DATASET_INPUT_FEATURES)).mean(axis=0)
-    for feature, value in zip(DATASET_INPUT_FEATURES, lengthscale):
+    lengthscale = model.covar_module.base_kernel.lengthscale.detach().numpy().reshape(-1, len(features)).mean(axis=0)
+    for feature, value in zip(features, lengthscale):
         wandb.run.summary[f"{name}/lengthscale/{feature}"] = float(value)
 
 
-def fit_predict_classifier(X_train, y_train, X_pred, args, rng, y_val=None) -> tuple[np.ndarray, list]:
-    r"""Fit one model per trait plus one for log(total), and sample the outputs at X_pred.
+def standardize_inputs(stats_X, X: np.ndarray, args) -> np.ndarray:
+    r"""Standardized inputs; with --input_sigma, X is [values, sigmas] and the sigmas are divided by the same scale."""
+    d = len(args.features)
+    if not getattr(args, "input_sigma", False):
+        return stats_X.standardize(X[:, :d])
+    return np.concatenate([stats_X.standardize(X[:, :d]), X[:, d:] / stats_X.std], axis=1)
+
+
+def fit_classifier(X_train, y_train, args, X_val=None, y_val=None) -> dict:
+    r"""Fit one model per trait plus one for log(total).
 
     Arguments:
-        y_val: Outputs of the first len(y_val) rows of X_pred. If given and WandB is on, the
-               learning curves are logged (R^2 of the posterior mean on training and validation).
+        X_val, y_val: Optional validation stations. If given and WandB is on, the learning curves
+                      are logged (R^2 of the posterior mean on training and validation).
 
     Returns:
-        samples: (num_samples, n_pred, n_outputs) on the original scale, noise of the data included.
-        rows:    Per-trait diagnostics (dispersion N, final loss).
+        The fitted models with their standardization, to be passed to predict_classifier, and
+        "rows", the per-trait diagnostics (dispersion N, final loss).
     """
     comps, log_total = compositions(y_train)
     groups = input_groups(X_train)
-    stats_X = Statistics().fit(X_train)
-    Xs_train, Xs_pred = stats_X.standardize(X_train), stats_X.standardize(X_pred)
-    size = torch.Size([args.samples])
+    stats_X = Statistics().fit(X_train[:, : len(args.features)])
+    Xs_train = standardize_inputs(stats_X, X_train, args)
 
     monitor = y_val is not None and args.wandb_mode != "disabled"
     if monitor:
         comps_true_val, log_total_true_val = compositions(y_val)
-        Xs_monitor = Xs_pred[: len(y_val)]
+        Xs_monitor = standardize_inputs(stats_X, X_val, args)
         softmax = lambda f: np.exp(f - f.max(axis=-1, keepdims=True)) / np.exp(f - f.max(axis=-1, keepdims=True)).sum(axis=-1, keepdims=True)
 
-    comps_pred, rows = {}, []
+    index_model = getattr(args, "index_model", "classifier")
+    traits, indices, rows = {}, {}, []
     for name, p in comps.items():
+        if name in OUTPUT_INDEPENDENT_VARIABLES and index_model != "classifier":
+            # One GP on the index: Gaussian on logit(v), or Beta likelihood (see the module docstring)
+            n = len(p)
+            v = squeeze(p[:, :1], n)
+            stats_i = None
+            if index_model == "gaussian":
+                stats_i = Statistics().fit(np.log(v / (1 - v)))
+                target, likelihood_i, mean_init = stats_i.standardize(np.log(v / (1 - v))), gpytorch.likelihoods.MultitaskGaussianLikelihood(num_tasks=1), np.zeros(1)
+            else:
+                target, likelihood_i, mean_init = v, BetaNoiseLikelihood(args.mc_samples), np.log(v.mean(keepdims=True) / (1 - v.mean()))[0]
+            callback = None
+            if monitor:
+                v_val = squeeze(comps_true_val[name][:, :1], n)
+                if index_model == "gaussian":
+                    callback = learning_curve(name, Xs_train, target, Xs_monitor, stats_i.standardize(np.log(v_val / (1 - v_val))), lambda f: f)
+                else:
+                    callback = learning_curve(name, Xs_train, target, Xs_monitor, v_val, lambda f: 1 / (1 + np.exp(-f)))
+            model, likelihood_i, loss = fit_latent_gp(Xs_train, target, likelihood_i, mean_init=mean_init, args=args, callback=callback)
+            precision = likelihood_i.precision.item() if index_model == "beta" else np.nan
+            if monitor:
+                log_lengthscales(name, model, args.features)
+            indices[name] = (model, likelihood_i, stats_i, n)
+            rows.append({"trait": name, "num_trials": np.nan, "precision": precision, "loss": loss})
+            continue
         num_trials = args.trials if args.trials > 0 else dispersion(p, groups, args.max_trials)
         callback = learning_curve(name, Xs_train, p, Xs_monitor, comps_true_val[name], softmax) if monitor else None
         model, likelihood, loss = fit_latent_gp(
@@ -306,16 +488,12 @@ def fit_predict_classifier(X_train, y_train, X_pred, args, rng, y_val=None) -> t
         )
         nugget = likelihood.nugget.item()
         if monitor:
-            log_lengthscales(name, model)
+            log_lengthscales(name, model, args.features)
             wandb.run.summary[f"{name}/nugget"] = nugget
-        with torch.no_grad():
-            f = likelihood.add_nugget(model(torch.as_tensor(Xs_pred)).sample(size))
-            q = torch.softmax(f, dim=-1).numpy()
-        q = q / q.sum(axis=-1, keepdims=True)
-        comps_pred[name] = rng.multinomial(max(1, round(num_trials)), q) / max(1, round(num_trials))
+        traits[name] = (model, likelihood, num_trials)
         rows.append({"trait": name, "num_trials": num_trials, "nugget": nugget, "loss": loss})
 
-    # log(total): one latent GP with a Gaussian likelihood, on the standardized scale
+    # log(total): one latent GP with a Gaussian or Student-t likelihood, on the standardized scale
     stats_t = Statistics().fit(log_total[:, None])
     target = stats_t.standardize(log_total[:, None])
     callback = None
@@ -325,18 +503,117 @@ def fit_predict_classifier(X_train, y_train, X_pred, args, rng, y_val=None) -> t
     model, likelihood, loss = fit_latent_gp(
         Xs_train,
         target,
-        gpytorch.likelihoods.MultitaskGaussianLikelihood(num_tasks=1),
+        StudentTNoiseLikelihood(args.mc_samples) if args.abundance_likelihood == "studentt"
+        else gpytorch.likelihoods.MultitaskGaussianLikelihood(num_tasks=1),
         mean_init=np.zeros(1),
         args=args,
         callback=callback,
     )
+    df = likelihood.df.item() if args.abundance_likelihood == "studentt" else np.nan
     if monitor:
-        log_lengthscales("total_abundance", model)
-    with torch.no_grad():
-        log_total_pred = stats_t.unstandardize(likelihood(model(torch.as_tensor(Xs_pred))).sample(size).numpy())[..., 0]
-    rows.append({"trait": "total_abundance", "num_trials": np.nan, "loss": loss})
+        log_lengthscales("total_abundance", model, args.features)
+        wandb.run.summary["total_abundance/df"] = df
+    rows.append({"trait": "total_abundance", "num_trials": np.nan, "df": df, "loss": loss})
 
-    return assemble(comps_pred, log_total_pred), rows
+    return {"stats_X": stats_X, "stats_t": stats_t, "traits": traits, "indices": indices, "total": (model, likelihood), "rows": rows}
+
+
+def predict_classifier(fitted: dict, X_pred, args, rng, noise: bool = True) -> np.ndarray:
+    r"""Sample the outputs at X_pred with the models of fit_classifier.
+
+    The latent GPs are sampled jointly over the rows of X_pred, so for many rows (maps) call it
+    on chunks: the marginal distribution of every row stays the same.
+
+    Arguments:
+        noise: If True, samples of observed stations (multinomial and Gaussian noise of the data);
+               otherwise of the expected outputs, softmax(f) and exp(f) (uncertainty of the model).
+
+    Returns:
+        samples: (args.samples, n_pred, n_outputs) on the original scale.
+    """
+    Xs_pred = torch.as_tensor(standardize_inputs(fitted["stats_X"], X_pred, args))
+    size = torch.Size([args.samples])
+
+    comps_pred = {}
+    for name, (model, likelihood, num_trials) in fitted["traits"].items():
+        with torch.no_grad():
+            f = likelihood.add_nugget(model(Xs_pred).sample(size))
+            q = torch.softmax(f, dim=-1).numpy()
+        q = q / q.sum(axis=-1, keepdims=True)
+        comps_pred[name] = rng.multinomial(max(1, round(num_trials)), q) / max(1, round(num_trials)) if noise else q
+
+    for name, (model, likelihood, stats_i, n) in fitted.get("indices", {}).items():
+        with torch.no_grad():
+            if stats_i is not None:  # Gaussian on logit(v)
+                z = likelihood(model(Xs_pred)).sample(size) if noise else model(Xs_pred).sample(size)
+                v = 1 / (1 + np.exp(-stats_i.unstandardize(z.numpy())))
+            else:  # Beta
+                f = model(Xs_pred).sample(size)
+                v = (likelihood(f).sample() if noise else torch.sigmoid(f)).numpy()
+        v = unsqueeze(v[..., 0], n)
+        comps_pred[name] = np.stack([v, 1 - v], axis=-1)
+
+    model, likelihood = fitted["total"]
+    with torch.no_grad():
+        if not noise:
+            z = model(Xs_pred).sample(size)
+        elif args.abundance_likelihood == "studentt":
+            z = likelihood(model(Xs_pred).sample(size)).sample()
+        else:
+            z = likelihood(model(Xs_pred)).sample(size)
+        log_total_pred = fitted["stats_t"].unstandardize(z.numpy())[..., 0]
+
+    return assemble(comps_pred, log_total_pred)
+
+
+def fit_predict_classifier(X_train, y_train, X_pred, args, rng, y_val=None) -> tuple[np.ndarray, list]:
+    r"""fit_classifier then predict_classifier at X_pred.
+
+    Arguments:
+        y_val: Outputs of the first len(y_val) rows of X_pred, for the learning curves.
+
+    Returns:
+        samples: (num_samples, n_pred, n_outputs) on the original scale, noise of the data included.
+        rows:    Per-trait diagnostics (dispersion N, final loss).
+    """
+    X_val = X_pred[: len(y_val)] if y_val is not None else None
+    fitted = fit_classifier(X_train, y_train, args, X_val=X_val, y_val=y_val)
+    return predict_classifier(fitted, X_pred, args, rng), fitted["rows"]
+
+
+def station_predictions(samples: np.ndarray, y_true: np.ndarray, stations: np.ndarray, coords: np.ndarray) -> pd.DataFrame:
+    r"""Prediction of every station and output, in long format, to map the errors.
+
+    Besides the 55 outputs, adds what the maps show: total_abundance (sum of the first effect group)
+    and the effect modalities as shares (<modality>_share = count / total).
+
+    Arguments:
+        samples:  (S, n, n_outputs) predictive samples of the n stations, noise of the data included.
+        y_true:   (n, n_outputs) observed outputs.
+        stations: (n,) index of the stations in the dataset.
+        coords:   (n, 3) lat, lon, depth of the stations.
+
+    Returns:
+        One row per station and output: station, lat, lon, depth, output, observed, predicted (mean), q05, q95.
+    """
+    def derived(values: np.ndarray) -> dict:
+        total = values[..., [INDEX[m] for m in next(iter(OUTPUT_EFFECT_GROUPS.values()))]].sum(axis=-1)
+        fields = {name: values[..., INDEX[name]] for name in DATASET_OUTPUT_VARIABLES}
+        fields["total_abundance"] = total
+        for modalities in OUTPUT_EFFECT_GROUPS.values():
+            for m in modalities:
+                fields[f"{m}_share"] = values[..., INDEX[m]] / np.where(total > 0, total, np.nan)
+        return fields
+
+    observed, predicted = derived(y_true), derived(samples)
+    frames = []
+    for name in observed:
+        low, high = np.nanpercentile(predicted[name], [5, 95], axis=0)
+        frames.append(pd.DataFrame({
+            "station": stations, "lat": coords[:, 0], "lon": coords[:, 1], "depth": coords[:, 2], "output": name,
+            "observed": observed[name], "predicted": np.nanmean(predicted[name], axis=0), "q05": low, "q95": high,
+        }))
+    return pd.concat(frames, ignore_index=True)
 
 
 def wandb_table(df: pd.DataFrame) -> wandb.Table:
@@ -359,13 +636,21 @@ if __name__ == "__main__":
     parser.add_argument("--priors", action="store_true", help="Log-normal priors on lengthscales and amplitudes (MAP instead of maximum likelihood).")
     parser.add_argument("--lengthscale_prior", type=float, default=0, help="Median of the lengthscale prior, on standardized inputs (0 = sqrt(#inputs)).")
     parser.add_argument("--outputscale_prior", type=float, default=1.0, help="Median of the amplitude (latent variance) prior.")
+    parser.add_argument("--outputscale_prior_type", default="lognormal", choices=["lognormal", "exponential"], help="Amplitude prior: log-normal around --outputscale_prior, or exponential with that mean (allows flat functions).")
     parser.add_argument("--prior_width", type=float, default=0.5, help="Log-standard deviation of the priors (smaller = stronger).")
+    parser.add_argument("--abundance_likelihood", default="gaussian", choices=["gaussian", "studentt"], help="Likelihood of log(total abundance).")
+    parser.add_argument("--index_model", default="classifier", choices=["classifier", "gaussian", "beta"], help="Model of de, mi, ir, dep: two-class classifier, GP on logit(v) with Gaussian noise, or Beta likelihood.")
+    parser.add_argument("--features", nargs="+", default=DATASET_INPUT_FEATURES, help="Input features (default DATASET_INPUT_FEATURES).")
+    parser.add_argument("--train_run", type=str, nargs="?", const=str(PATH_RUN_FEATURES_TRAIN), default=None,
+                        help="Decadal features of the HR run (build_run_features.py; ECE_hist if no path): train on them.")
+    parser.add_argument("--input_sigma", action="store_true", help="With --train_run: classifier with the year-to-year sigma of the inputs (expected kernel).")
     parser.add_argument("--trials", type=float, default=0, help="Dispersion N of every trait (0 = estimated from replicates).")
     parser.add_argument("--max_trials", type=float, default=1000, help="Upper bound of the estimated N.")
     parser.add_argument("--iterations", type=int, default=500, help="Adam steps on the ELBO.")
     parser.add_argument("--lr", type=float, default=0.05)
     parser.add_argument("--mc_samples", type=int, default=16, help="Monte Carlo samples of the expected log-likelihood.")
     parser.add_argument("--samples", type=int, default=1000, help="Predictive samples per station.")
+    parser.add_argument("--final", action="store_true", help="Train on all stations outside test fold 0 and evaluate on it (once, frozen configuration).")
     parser.add_argument("--r_validation", type=int, default=3)
     parser.add_argument("--k_validation", type=int, default=5)
     parser.add_argument("--k_test", type=int, default=10)
@@ -386,31 +671,58 @@ if __name__ == "__main__":
 
     # Same steps as training() up to the split
     ds = xr.open_zarr(PATH_DATASET_TRAIN_VAL)
-    X = from_zarr_to_numpy(ds, DATASET_INPUT_VARIABLES)
-    X = select_features(X, input_feature_names(ds, DATASET_INPUT_VARIABLES), DATASET_INPUT_FEATURES)
     y = from_zarr_to_numpy(ds, DATASET_OUTPUT_VARIABLES)
     check_output_groups(y)
+    if args.train_run:
+        # Inputs of the HR run only: features of the nearest wet cell; folds from the cells of the run
+        coords = torch.load(PATH_DATASET_COORDINATES, weights_only=True).numpy()
+        X, S, cells = run_station_features(args.train_run, args.features, coords)
+        groups = input_groups(cells[:, None])
+        print(f"{len(np.unique(groups))} groups of stations (cells of the run)")
+        if args.input_sigma:
+            X = np.concatenate([X, S], axis=1)
+            print("Classifier with the year-to-year sigma of the inputs (median sigma / spread across stations: "
+                  + ", ".join(f"{f} {r:.2f}" for f, r in zip(args.features, np.median(S, axis=0) / X[:, : len(args.features)].std(axis=0))) + ")")
+        print()
+    else:
+        if args.input_sigma:
+            raise ValueError("--input_sigma needs --train_run")
+        X = from_zarr_to_numpy(ds, DATASET_INPUT_VARIABLES)
+        X = select_features(X, input_feature_names(ds, DATASET_INPUT_VARIABLES), args.features)
+        groups = input_groups(X)
 
     # Sanity check: whole output rows are shuffled, so they no longer match their inputs
     if args.shuffle:
         y = y[rng.permutation(len(y))]
         print("Outputs shuffled across stations: R^2 should be about 0.\n")
 
-    X_train, y_train, X_val, y_val, _, _, _, _, _ = get_datasets(
-        X,
-        y,
-        groups=input_groups(X),
+    split = dict(
+        groups=groups,
         r_validation=args.r_validation,
         k_validation=args.k_validation,
         k_test=args.k_test,
         seed_validation=args.seed,
         seed_test=args.seed,
     )
-    print(f"{len(X)} stations, {X.shape[1]} inputs, {len(DATASET_OUTPUT_VARIABLES)} outputs")
+    X_train, y_train, X_val, y_val, X_test, y_test, _, coords_val, coords_test = get_datasets(X, y, **split)
+    # Same split applied to the station indices (folds depend only on the groups and seeds), to save predictions per station
+    _, _, idx_val, _, idx_test, _, _, _, _ = get_datasets(np.arange(len(X))[:, None], y, **split)
+    idx_val, idx_test = [i[:, 0] for i in idx_val], [i[:, 0] for i in idx_test]
+
+    # Final evaluation: one fit on everything outside test fold 0, which plays the validation fold
+    if args.final:
+        X_train, y_train = [np.concatenate([X_train[0], X_val[0]])], [np.concatenate([y_train[0], y_val[0]])]
+        X_val, y_val = [X_test[0]], [y_test[0]]
+        idx_val, coords_val = [idx_test[0]], [coords_test[0]]
+        args.r_validation, args.k_validation = 1, 1
+        print(f"FINAL: trained on {len(X_train[0])} stations, evaluated on test fold 0 ({len(X_val[0])} stations)\n")
+
+    d = len(args.features)
+    print(f"{len(X)} stations, {d} inputs{' (with sigma)' if args.input_sigma else ''}, {len(DATASET_OUTPUT_VARIABLES)} outputs")
     print(f"{len(X_train)} folds ({args.r_validation} x {args.k_validation}), models: {', '.join(args.models)}\n")
 
     results = {m: [] for m in args.models}
-    fold_rows, trait_rows, train_outputs, train_traits = [], [], [], []
+    fold_rows, trait_rows, train_outputs, train_traits, predictions = [], [], [], [], []
 
     wandb_kwargs = dict(mode=args.wandb_mode, project=args.wandb_project, entity=args.wandb_team, group=args.output)
 
@@ -422,10 +734,11 @@ if __name__ == "__main__":
         for name in args.models:
             start = time.time()
             if name == "sklearn":
-                stats_X, stats_y = Statistics().fit(X_train[k]), Statistics().fit(y_train[k])
+                # Values only: the sklearn GP is the reference without sigma
+                stats_X, stats_y = Statistics().fit(X_train[k][:, :d]), Statistics().fit(y_train[k])
                 samples = stats_y.unstandardize(
                     fit_predict_sklearn(
-                        stats_X.standardize(X_train[k]), stats_y.standardize(y_train[k]), stats_X.standardize(X_pred), args, rng
+                        stats_X.standardize(X_train[k][:, :d]), stats_y.standardize(y_train[k]), stats_X.standardize(X_pred[:, :d]), args, rng
                     )
                 )
             else:
@@ -433,6 +746,11 @@ if __name__ == "__main__":
                 trait_rows += [{"fold": k, **row} for row in rows]
 
             results[name].append(evaluate(samples[:, :n_val], y_val[k]))
+            predictions.append(
+                station_predictions(samples[:, :n_val], y_val[k], idx_val[k], coords_val[k]).assign(
+                    model=name, repetition=k // args.k_validation, fold=k
+                )
+            )
             outputs, traits = pooled_metrics([evaluate(samples[:, n_val:], y_train[k])])
             train_outputs.append(outputs.assign(model=name, fold=k).reset_index())
             train_traits.append(traits.assign(model=name, fold=k).reset_index())
@@ -471,6 +789,7 @@ if __name__ == "__main__":
     train_traits.to_csv(f"{args.output}_train_traits.csv", index=False)
     folds.to_csv(f"{args.output}_folds.csv", index=False)
     diagnostics.to_csv(f"{args.output}_diagnostics.csv", index=False)
+    pd.concat(predictions, ignore_index=True).to_csv(f"{args.output}_predictions.csv", index=False)
 
     # Summary: per-trait R^2 (mean over repetitions) next to the ceiling and the dispersion
     summary = traits.pivot_table(index="trait", columns="model", values="r2", aggfunc="mean")[args.models]

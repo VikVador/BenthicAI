@@ -407,7 +407,12 @@ def load_files(path_to_results, metric, standardized=False):
 
     # Use precomputed metric files: <fold>_<metric>.npy
     for file in sorted(path_to_results.glob("*.npy")):
-        if file.stem.endswith(target_name):
+        is_target_metric = file.stem.endswith(f"_{target_name}")
+        if not standardized:
+            is_target_metric = is_target_metric and not file.stem.endswith(
+                f"_standardized_{metric}"
+            )
+        if is_target_metric:
             array = np.load(file)
             row_count = array.shape[0] if array.ndim > 0 else 1
             print(f"Loaded {file.name}: rows={row_count}, shape={array.shape}")
@@ -739,3 +744,14 @@ if __name__ == "__main__":
 
 
 
+
+
+def plot_stations(ax, coords, size=10, label="stations"):
+    """Mark the sampled stations on a map axis.
+
+    coords: (n, 2+) array of lat, lon (station_coordinates.pt). Drawn as small white dots with a black edge,
+    on top of the map; stations sharing a position are drawn once.
+    """
+    coords = np.unique(np.asarray(coords)[:, :2], axis=0)
+    ax.scatter(coords[:, 1], coords[:, 0], s=size, c="white", edgecolors="black", linewidths=0.5, zorder=10, label=label)
+    return ax

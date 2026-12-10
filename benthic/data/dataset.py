@@ -25,6 +25,26 @@ def input_groups(X: np.ndarray) -> np.ndarray:
     return np.array([labels.setdefault(row.tobytes(), len(labels)) for row in np.ascontiguousarray(X)])
 
 
+def merge_groups(*groupings: np.ndarray) -> np.ndarray:
+    r"""Join several groupings of the stations: two stations end up together if any grouping puts them together.
+
+    Used when the stations have inputs from two sources (e.g. hindcast and a climate run): stations that
+    share a cell in either must stay in the same fold.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n = len(groupings[0])
+    rows, cols = [], []
+    for groups in groupings:
+        first = {}
+        for i, g in enumerate(groups):
+            rows.append(i)
+            cols.append(first.setdefault(g, i))
+    graph = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
+    return connected_components(graph, directed=False)[1]
+
+
 def group_kfold(
     groups: np.ndarray,
     n_splits: int,
