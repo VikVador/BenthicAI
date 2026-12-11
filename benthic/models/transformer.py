@@ -12,6 +12,10 @@ Training: every feature of every station is hidden with probability mask_p at ev
 dropout and weight decay; full batch AdamW. A model is an ensemble of seeds: its prediction is the mean of the
 expected targets of the members, and its SD their standard deviation.
 
+Pre-training (optional): the tokenizer and the blocks first learn to reconstruct hidden features on the cells of
+the run (no traits needed), with a linear decoder on every feature token; fit then starts from them (heads new,
+smaller learning rate for the pre-trained part) and uses their scaler.
+
 Importance: hiding a feature (or a group of features) at prediction time and measuring the loss of R^2 gives
 its importance, the model having learned to predict with any subset of its inputs.
 """
@@ -36,6 +40,16 @@ CONFIG = dict(
     lr        = 3e-3,  # learning rate of AdamW
     decay     = 1e-2,  # weight decay of AdamW
     members   = 5,     # seeds of the ensemble
+    lr_init   = 0.3,   # factor of the learning rate of the pre-trained part (fit with init)
+)
+
+PRETRAIN = dict(
+    mask_p    = 0.4,   # probability of hiding a feature
+    epochs    = 40,    # passes over the cells
+    batch     = 512,   # cells per step
+    lr        = 2e-3,  # learning rate of AdamW
+    decay     = 1e-2,  # weight decay of AdamW
+    dropout   = 0.1,   # dropout of the blocks
 )
 # fmt: on
 
@@ -64,6 +78,9 @@ class Network(nn.Module):
             for _ in range(blocks)
         ])
         self.norm = nn.LayerNorm(width)
+        self.decoder = nn.Linear(
+            width, 1
+        )  # reconstruction of a feature from its token (pre-training)
         self.heads = nn.ModuleDict({
             trait: nn.Sequential(
                 nn.Linear(width, width), nn.GELU(), nn.Dropout(dropout), nn.Linear(width, k)
@@ -71,14 +88,22 @@ class Network(nn.Module):
             for trait, k in outputs.items()
         })
 
-    def forward(self, x: torch.Tensor, hidden: torch.Tensor) -> dict:
-        r"""Outputs of every head from inputs x (n, d) and the hidden features (n, d) boolean."""
+    def encode(self, x: torch.Tensor, hidden: torch.Tensor) -> torch.Tensor:
+        r"""Normalized tokens (n, 1 + d, width), class token first, from inputs x (n, d) and the hidden features (n, d)."""
         tokens = x[..., None] * self.weight + self.bias
         tokens = torch.where(hidden[..., None], self.mask + self.bias, tokens)
         h = torch.cat([self.cls.expand(len(x), 1, -1), tokens], dim=1)
         for block in self.blocks:
             h = block(h)
-        z = self.norm(h[:, 0])
+        return self.norm(h)
+
+    def reconstruct(self, x: torch.Tensor, hidden: torch.Tensor) -> torch.Tensor:
+        r"""Reconstructed features (n, d)."""
+        return self.decoder(self.encode(x, hidden)[:, 1:]).squeeze(-1)
+
+    def forward(self, x: torch.Tensor, hidden: torch.Tensor) -> dict:
+        r"""Outputs of every head."""
+        z = self.encode(x, hidden)[:, 0]
         return {trait: head(z) for trait, head in self.heads.items()}
 
 
@@ -112,21 +137,68 @@ def loss(outputs: dict, T: dict) -> torch.Tensor:
     return total
 
 
+def pretrain(X: np.ndarray, names: list, seed: int = 0, log=print, **config) -> dict:
+    r"""Masked reconstruction of the features of the cells X (n, d): the tokenizer, blocks and scaler for fit(init=...).
+
+    The loss is the squared error of the hidden features (standardized); 5 % of the cells are kept aside to
+    report it at every epoch.
+    """
+    config = {**{k: CONFIG[k] for k in ("width", "blocks", "heads")}, **PRETRAIN, **config}
+    scaler = Scaler(X, names)
+    x = torch.as_tensor(scaler(X), dtype=torch.float32)
+    torch.manual_seed(seed)
+    order = torch.randperm(len(x))
+    held, x = x[order[: len(x) // 20]], x[order[len(x) // 20 :]]
+    net = Network(
+        X.shape[1], {}, config["width"], config["blocks"], config["heads"], config["dropout"]
+    )
+    optimizer = torch.optim.AdamW(net.parameters(), lr=config["lr"], weight_decay=config["decay"])
+    steps = config["epochs"] * -(-len(x) // config["batch"])
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, steps)
+
+    def masked_error(batch: torch.Tensor) -> torch.Tensor:
+        hidden = torch.rand(batch.shape) < config["mask_p"]
+        error = (net.reconstruct(batch, hidden) - batch) ** 2
+        return (error * hidden).sum() / hidden.sum().clamp(min=1)
+
+    history = []
+    for epoch in range(config["epochs"]):
+        net.train()
+        for batch in x[torch.randperm(len(x))].split(config["batch"]):
+            optimizer.zero_grad()
+            masked_error(batch).backward()
+            optimizer.step(), schedule.step()
+        net.eval()
+        with torch.no_grad():
+            torch.manual_seed(10_000 + epoch)
+            history.append(float(masked_error(held)))
+        log(f"epoch {epoch + 1}: held-out masked error {history[-1]:.4f}")
+    state = {k: v for k, v in net.state_dict().items() if not k.startswith("heads.")}
+    return {"state": state, "scaler": scaler, "config": config, "history": history}
+
+
 def fit(
-    X: np.ndarray, T: dict, names: list, seed: int = 0, checkpoints: tuple = (), **config
+    X: np.ndarray,
+    T: dict,
+    names: list,
+    seed: int = 0,
+    checkpoints: tuple = (),
+    init: dict | None = None,
+    **config,
 ) -> dict:
     r"""Ensemble of networks on inputs X (n, d) and targets {trait: (n, K)} (benthic/data/traits.py).
 
     Arguments:
         names:       Names of the input features (for the log transform).
         checkpoints: Epochs at which to also keep the weights (to select the number of epochs on validation).
+        init:        A pre-trained model (pretrain): start from its tokenizer and blocks, and use its scaler.
         config:      Overrides of CONFIG.
 
     Returns:
         A fitted model: {"members": [state_dict per member, per epoch], ...} for predict.
     """
     config = {**CONFIG, **config}
-    scaler = Scaler(X, names)
+    scaler = Scaler(X, names) if init is None else init["scaler"]
     total_mean, total_std = T["total_abundance"].mean(), T["total_abundance"].std() + 1e-8
     x = torch.as_tensor(scaler(X), dtype=torch.float32)
     t = {k: torch.as_tensor(v, dtype=torch.float32) for k, v in T.items()}
@@ -144,9 +216,14 @@ def fit(
             config["heads"],
             config["dropout"],
         )
-        optimizer = torch.optim.AdamW(
-            net.parameters(), lr=config["lr"], weight_decay=config["decay"]
-        )
+        if init is None:
+            groups = [{"params": net.parameters()}]
+        else:
+            net.load_state_dict(init["state"], strict=False)
+            heads = [p for n, p in net.named_parameters() if n.startswith("heads.")]
+            body = [p for n, p in net.named_parameters() if not n.startswith("heads.")]
+            groups = [{"params": heads}, {"params": body, "lr": config["lr"] * config["lr_init"]}]
+        optimizer = torch.optim.AdamW(groups, lr=config["lr"], weight_decay=config["decay"])
         schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, epochs[-1])
         net.train()
         for epoch in range(1, epochs[-1] + 1):

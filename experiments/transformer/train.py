@@ -11,6 +11,9 @@ Same nested grouped k-fold as experiments/training/train.py (the splits.csv of i
 Outputs in <results>/transformer: search_<outer>_<setting>.csv, predictions_test.csv (model "transformer",
 same format as the other models), importance.csv (R^2 per trait with every feature or variable hidden).
 
+With --pretrained, every fit starts from the pre-trained tokenizer and blocks (pretrain.py) and the outputs
+go to <results>/transformer_pretrained.
+
 Runs in the environment neptune (azula), from the root of the repository:
     python experiments/transformer/train.py --results experiments/diagnostics/results_k10
 """
@@ -53,10 +56,12 @@ def long_predictions(outer: int, stations: np.ndarray, T: dict, predicted: dict,
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Nested k-fold of the multi-task transformer.")
     parser.add_argument("--results", type=str, required=True, help="Results folder of train.py (its splits.csv).")
+    parser.add_argument("--pretrained", action="store_true", help="Start from <results>/transformer_pretrained/pretrained.pt (pretrain.py).")
     args = parser.parse_args()
 
     results = Path(args.results).resolve()
-    out = results / "transformer"
+    out = results / ("transformer_pretrained" if args.pretrained else "transformer")
+    init = torch.load(out / "pretrained.pt", weights_only=False) if args.pretrained else None
     out.mkdir(exist_ok=True)
     splits = pd.read_csv(results / "splits.csv")
     k_outer = splits.outer.max() + 1
@@ -72,7 +77,7 @@ if __name__ == "__main__":
         frames = []
         for inner in range(k_inner):
             train, validation = split_indices(splits, outer, inner)
-            fitted = transformer.fit(X[train], {t: v[train] for t, v in T.items()}, FEATURES, seed=inner, members=1,
+            fitted = transformer.fit(X[train], {t: v[train] for t, v in T.items()}, FEATURES, seed=inner, members=1, init=init,
                                      epochs=max(EPOCHS), checkpoints=EPOCHS, **GRID[s])
             for epoch in EPOCHS:
                 p = transformer.predict(fitted, X[validation], epoch=epoch)
@@ -90,7 +95,7 @@ if __name__ == "__main__":
         }
         setting, epoch = max(scores, key=scores.get)
         train, held = split_indices(splits, outer, -1)
-        fitted = transformer.fit(X[train], {t: v[train] for t, v in T.items()}, FEATURES, seed=100 + outer, epochs=int(epoch), **GRID[setting])
+        fitted = transformer.fit(X[train], {t: v[train] for t, v in T.items()}, FEATURES, seed=100 + outer, epochs=int(epoch), init=init, **GRID[setting])
         frames = [long_predictions(outer, held, T, transformer.predict(fitted, X[held]))]
         hide = {f: [f] for f in FEATURES} | {v: [f for f in FEATURES if f.startswith(v + "_")] for v in VARIABLES}
         hide["hypoxia_days_log1p"] = ["hypoxia_days_log1p"]
