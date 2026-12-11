@@ -1,3 +1,7 @@
+> **Note (December 2026).** This document describes the development of the model and the earlier pipeline (`launch.sh`,
+> `run_gp_classifier.py`, `run_map.py`, ...), whose scripts were removed. The current pipeline is described in the
+> [README](../README.md); the model itself (`benthic/models/gp.py`) and its inputs are unchanged.
+
 # Benthic trait model trained on the HR climate run
 
 This document describes the model of the paper: its data, its configuration, how it is evaluated, what the

@@ -1,17 +1,17 @@
 r"""Information about our dataset"""
 
 # Input features of the model: decadal means of yearly statistics of the daily bottom fields of the HR run
-# (experiments/build_run_features.py). Chosen by cross-validation among the sets tested (docs/HR_MODEL.md):
+# (experiments/inputs/build_run_features.py). Chosen by cross-validation among the sets tested (docs/HR_MODEL.md):
 # the minima and the oxygen variability carry skill that the means alone don't.
 MODEL_FEATURES = [
-    "votemper_mean",    # mean bottom temperature
-    "votemper_min",     # minimum (winter) bottom temperature
-    "dox_mean",         # mean bottom oxygen
-    "dox_min",          # minimum bottom oxygen
-    "dox_std",          # within-year standard deviation of bottom oxygen
-    "sCSED_mean",       # mean of the sediment variable sCSED of the run
+    "votemper_mean",  # mean bottom temperature
+    "votemper_min",  # minimum (winter) bottom temperature
+    "dox_mean",  # mean bottom oxygen
+    "dox_min",  # minimum bottom oxygen
+    "dox_std",  # within-year standard deviation of bottom oxygen
+    "sCSED_mean",  # mean of the sediment variable sCSED of the run
     "botfluxPOC_mean",  # mean bottom flux of particulate organic carbon
-    "par_mean",         # mean light at the bottom
+    "par_mean",  # mean light at the bottom
 ]
 
 OUTPUT_PROPORTION_GROUPS = {
@@ -21,7 +21,7 @@ OUTPUT_PROPORTION_GROUPS = {
         "body_mass_0.010_0.100",
         "body_mass_0.100_1.000",
         "body_mass_1.000_10.000",
-        #"body_mass_10.000",
+        # "body_mass_10.000",
     ],
     "life_span": [
         "life_span_1",
@@ -68,9 +68,9 @@ OUTPUT_PROPORTION_GROUPS = {
         "substratum_depth_occupancy_30",
     ],
 }
- 
+
 # Effect groups (Effect_mod): modalities sum to the station total abundance,
-# which is the same for every group of a station. 
+# which is the same for every group of a station.
 OUTPUT_EFFECT_GROUPS = {
     "endo_bioconstruction_type": [
         "endo_bioconstruction_type_none",
@@ -97,7 +97,7 @@ OUTPUT_EFFECT_GROUPS = {
         "ventilation_pumping_high",
     ],
 }
- 
+
 # Independent outputs (ind_ecol): each scaled to [0, 1], no sum constraint.
 OUTPUT_INDEPENDENT_VARIABLES = [
     "de",
@@ -105,7 +105,7 @@ OUTPUT_INDEPENDENT_VARIABLES = [
     "ir",
     "dep",
 ]
- 
+
 # Column order of the output matrix: proportion groups, effect groups, independent.
 # The structured model relies on this order (each group is a contiguous slice).
 DATASET_OUTPUT_VARIABLES = [
