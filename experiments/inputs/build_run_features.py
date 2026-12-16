@@ -17,8 +17,8 @@ Checks against the files of the run (printed, nothing is taken from them):
       monthly means, so slightly different from the mean of the days: months have different lengths).
 
 Output: FOLDER_RUN_FEATURES/<scenario>_<period>.nc. About 1 min per variable and period; run it as a job
-(STAGE=features bash cluster/jobs/launch.sh), or from the root of the repository:
-    python experiments/build_run_features.py [--scenarios ECE_hist ...]
+from the root of the repository (the outputs are already in FOLDER_RUN_FEATURES):
+    python experiments/inputs/build_run_features.py [--scenarios ECE_hist ...]
 """
 
 import argparse
