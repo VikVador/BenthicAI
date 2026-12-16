@@ -3,7 +3,7 @@ r"""Figures of the maps of the final GP (experiments/training/train.py, job fina
 Figures, in <results>/figures:
     - stations.png:                    the stations on the Black Sea, the cells of the model shaded,
     - evolution_<variable>.png:        a variable today and in the four futures (one colour scale), and its relative
-                                       change (one scale centred on 0), for the total abundance and posegrp1-3,
+                                       change (one scale centred on 0), for the total abundance, posegrp1-3 and the 4 indices,
     - appendix_<period>_indices.png:   the 4 indices and the total abundance (one colour scale per panel), with
                                        their relative change for a future,
     - appendix_<period>_indices_sd.png:    their standard deviation,
@@ -30,6 +30,9 @@ import xarray as xr
 from matplotlib.ticker import FormatStrFormatter
 from pathlib import Path
 from shapely.geometry import box
+
+# Constrained layout for every figure, whatever the local matplotlib style (colorbars and labels inside the figure)
+plt.rcParams["figure.constrained_layout.use"] = True
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -260,6 +263,8 @@ if __name__ == "__main__":
         plotter.evolution("total_abundance", rf"Total abundance {UNIT_ABUNDANCE}", "viridis")
         for modality, title in POSEGRP.items():
             plotter.evolution(modality, rf"Share of {title} [$-$]", "cividis")
+        for index in INDICES:
+            plotter.evolution(index, rf"{NAMES[index]} [$-$]", "viridis")
     if "appendix" in only:
         for period, key in KEYS.items():
             plotter.appendix_indices(period, key)
