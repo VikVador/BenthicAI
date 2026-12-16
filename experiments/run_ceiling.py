@@ -3,9 +3,10 @@ r"""Script to compute the noise ceiling: the best R^2 any model of the inputs co
 Stations sharing a cell of the HR run have the same inputs, so any model gives them the same prediction; their
 spread is noise that no model can explain (benthic/evaluation.py, noise_ceiling). The groups are the cells of
 the run, as in the cross-validation (run_gp_classifier.py). Traits are the blocks of the evaluation (effect
-traits as shares, total_abundance on its own). Replicates usually share campaign, gear and lab, so the ceiling
-is optimistic. No training; light enough for the login node:
-    python experiments/run_ceiling.py   ->  ceiling_traits.csv, ceiling_outputs.csv
+traits as shares, total_abundance on its own). The ceiling of a trait (r2_max) is the plain mean of the ceilings
+of its modalities, as the R^2 of the cross-validation; r2_max_pooled sums the variances over the modalities.
+Replicates usually share campaign, gear and lab, so the ceiling is optimistic. No training, a few minutes:
+    sbatch python.sbatch experiments/run_ceiling.py   ->  ceiling_traits.csv, ceiling_outputs.csv
 """
 
 import argparse
@@ -47,7 +48,11 @@ if __name__ == "__main__":
     edges = np.cumsum([0] + [b.shape[1] for b in blocks.values()])
     columns = {name: list(range(a, b)) for name, a, b in zip(blocks, edges[:-1], edges[1:])}
     per_trait = noise_ceiling(z, groups, blocks=columns, num_bootstrap=args.bootstrap)
-    table_trait = as_table(per_trait, list(blocks), "trait")
+    table_trait = as_table(per_trait, list(blocks), "trait").rename(columns=lambda c: c.replace("r2_max", "r2_max_pooled"))
+    per_column = noise_ceiling(z, groups, num_bootstrap=args.bootstrap)
+    for key in ("r2_max", "r2_max_low", "r2_max_high"):
+        table_trait[key] = pd.Series({name: np.nanmean(per_column[key][cols]) for name, cols in columns.items()})
+    table_trait = table_trait.sort_values("r2_max")
 
     # One ceiling per output column, as a diagnostic of which modality is noisy
     per_output = noise_ceiling(y, groups, num_bootstrap=args.bootstrap)

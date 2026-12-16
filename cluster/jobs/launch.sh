@@ -12,7 +12,7 @@
 #                R^2 should be about 0; the training R^2 says how much noise the model can fit.
 #   maps         Present and 4 futures, each with its _propagated_decadal version (TAG default final):
 #                FOLDER_MAPS/HR_ECE_hist_<TAG>.nc and HR_ECE_<ssp>_<period>_<TAG>.nc.
-#   sensitivity  SSP5-8.5 2090-2100, one input group changed at a time (7 maps in FOLDER_MAPS/sensitivity/).
+#   sensitivity  SSP5-8.5 2090-2100, one input group changed at a time (6 maps in FOLDER_MAPS/sensitivity/).
 #   depth        Depth test: the model with the depth of the cell as a ninth input, fixed in the future; all
 #                inputs, and temperature only (2 maps in FOLDER_MAPS/sensitivity/).
 #
@@ -22,7 +22,7 @@
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 MAPS=/gpfs/scratch/acad/bsmfc/fadobbat/maps
 FUTURES="ECE_ssp126_2040-2050 ECE_ssp126_2090-2100 ECE_ssp585_2040-2050 ECE_ssp585_2090-2100"
-FEATURES="votemper_mean votemper_min dox_mean dox_min dox_std sCSED_mean botfluxPOC_mean par_mean"  # MODEL_FEATURES
+FEATURES="votemper_mean votemper_min dox_mean dox_min dox_std sCSED_mean par_mean"  # MODEL_FEATURES
 
 cd "$(dirname "$0")"
 mkdir -p ../logs
@@ -65,7 +65,7 @@ maps)
     done
     ;;
 sensitivity)
-    for only in votemper votemper_mean votemper_min dox sCSED botfluxPOC par; do
+    for only in votemper votemper_mean votemper_min dox sCSED par; do
         map_run "sensitivity/HR_ECE_ssp585_2090-2100_final_only_${only}" --input ECE_ssp585_2090-2100.nc --delta_only "${only}" --plot
     done
     ;;

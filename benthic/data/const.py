@@ -2,15 +2,15 @@ r"""Information about our dataset"""
 
 # Input features of the model: decadal means of yearly statistics of the daily bottom fields of the HR run
 # (experiments/build_run_features.py). Chosen by cross-validation among the sets tested (docs/HR_MODEL.md):
-# the minima and the oxygen variability carry skill that the means alone don't.
+# the minima and the oxygen variability carry skill that the means alone don't. No pair has |rho| >= 0.9 at
+# the station cells: botfluxPOC_mean was removed (rho -0.98 with sCSED_mean).
 MODEL_FEATURES = [
     "votemper_mean",    # mean bottom temperature
     "votemper_min",     # minimum (winter) bottom temperature
     "dox_mean",         # mean bottom oxygen
     "dox_min",          # minimum bottom oxygen
     "dox_std",          # within-year standard deviation of bottom oxygen
-    "sCSED_mean",       # mean of the sediment variable sCSED of the run
-    "botfluxPOC_mean",  # mean bottom flux of particulate organic carbon
+    "sCSED_mean",       # mean sedimentary organic carbon, slow decay (sCSED)
     "par_mean",         # mean light at the bottom
 ]
 

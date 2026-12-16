@@ -1,9 +1,11 @@
 r"""Metrics of the cross-validation and the noise ceiling.
 
 A trait is scored as a block of columns (its modalities): effect traits as shares of the station total,
-the total itself (total_abundance) as its own block, and every index on its own. The R^2 of a block sums
-the squared errors and the squared deviations over the stations and the modalities (for a composition,
-a Brier skill score).
+the total itself (total_abundance) as its own block, and every index on its own. The R^2 of a trait is the
+plain mean of the R^2 of its modalities, each computed between the observed and predicted values over the
+stations (trait_r2). The pooled R^2 (block_r2: squared errors and deviations summed over the stations and the
+modalities, a Brier skill score for a composition, where modalities weigh by their variance) is kept as a
+secondary score, r2_pooled.
 """
 
 import numpy as np
@@ -43,8 +45,14 @@ def r2_score(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     return 1 - ss_res / ss_tot
 
 
+def trait_r2(y_true: np.ndarray, y_pred: np.ndarray) -> float:
+    r"""R^2 of a trait: plain mean over its modalities (columns) of the R^2 of each modality."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return float(np.nanmean(np.where(np.isfinite(r := r2_score(y_true, y_pred)), r, np.nan)))
+
+
 def block_r2(y_true: np.ndarray, y_pred: np.ndarray) -> float:
-    r"""R^2 of a block of columns, squared errors and deviations summed over the columns."""
+    r"""Pooled R^2 of a block of columns, squared errors and deviations summed over the columns."""
     ss_res = ((y_true - y_pred) ** 2).sum()
     ss_tot = ((y_true - y_true.mean(axis=0)) ** 2).sum()
     return 1 - ss_res / ss_tot
@@ -77,7 +85,8 @@ def pooled_metrics(folds: list) -> tuple[pd.DataFrame, pd.DataFrame]:
     r"""Per-output and per-trait metrics of several folds (outputs of evaluate), pooled together.
 
     Per output: R^2, coverage of the 90% interval, CRPS (raw and divided by the std of the data) and the
-    width of the 90% interval divided by the std of the data (3.29 = no knowledge). Per trait: block R^2.
+    width of the 90% interval divided by the std of the data (3.29 = no knowledge). Per trait: r2, the mean of
+    the R^2 of its modalities (effect traits as shares), and r2_pooled (block_r2).
     """
     cat = lambda key: np.concatenate([f[key] for f in folds])
     y_true = cat("y_true")
@@ -92,13 +101,10 @@ def pooled_metrics(folds: list) -> tuple[pd.DataFrame, pd.DataFrame]:
         index=pd.Index(DATASET_OUTPUT_VARIABLES, name="output"),
     )
     names = list(folds[0]["blocks_true"])
+    true = {name: np.concatenate([f["blocks_true"][name] for f in folds]) for name in names}
+    pred = {name: np.concatenate([f["blocks_pred"][name] for f in folds]) for name in names}
     traits = pd.DataFrame(
-        {
-            "r2": [
-                block_r2(np.concatenate([f["blocks_true"][name] for f in folds]), np.concatenate([f["blocks_pred"][name] for f in folds]))
-                for name in names
-            ]
-        },
+        {"r2": [trait_r2(true[n], pred[n]) for n in names], "r2_pooled": [block_r2(true[n], pred[n]) for n in names]},
         index=pd.Index(names, name="trait"),
     )
     return outputs, traits

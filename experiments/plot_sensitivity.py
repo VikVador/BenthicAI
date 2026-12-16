@@ -44,10 +44,9 @@ DRIVERS = [  # (suffix of the map name, label); "" = full projection
     ("_only_votemper_min", "  winter min only"),
     ("_only_dox", "Oxygen"),
     ("_only_sCSED", "sCSED"),
-    ("_only_botfluxPOC", "POC flux"),
     ("_only_par", "Light (PAR)"),
 ]
-SINGLE = ["Temperature", "Oxygen", "sCSED", "POC flux", "Light (PAR)"]  # together, all 8 inputs
+SINGLE = ["Temperature", "Oxygen", "sCSED", "Light (PAR)"]  # together, all 7 inputs
 INK, MUTED, COLOR = "#222220", "#6b6b66", "#2a78d6"
 
 

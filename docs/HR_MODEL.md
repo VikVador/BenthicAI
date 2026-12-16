@@ -185,8 +185,11 @@ summing to 1).
   test fold: a single fold of about 20 stations is not a representative test (per-fold median R² ranged from −0.10
   to 0.58 in a 10-fold check), so the skill is the cross-validation skill.
 - **Metrics:**
-  - **R² per trait:** 1 − SS_res/SS_tot summed over the stations and the modalities of the trait (a Brier skill
-    score for compositions). Effect traits are scored as shares, abundance on its own scale. Main metric.
+  - **R² per trait (main metric):** for every modality, R² = 1 − SS_res/SS_tot between the observed and the
+    predicted values over the stations; the R² of a trait is the plain mean over its modalities. Effect traits are
+    scored as shares, abundance on its linear scale. The pooled R² (SS_res and SS_tot summed over the stations and
+    the modalities, where modalities weigh by their variance; a Brier skill score for compositions) is kept as a
+    secondary column (`r2_pooled`).
   - **RMSE per trait,** in the trait's unit (share, index, abundance), next to the spread of the data
     ([cv_scores.py](../experiments/cv_scores.py)).
   - **Coverage** of the 90% predictive interval (target 0.90), and its width relative to the data's standard
