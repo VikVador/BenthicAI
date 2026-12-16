@@ -5,7 +5,7 @@ Splits:
   k_inner : 10  # inner folds of every outer fold: validation
   seed    : 1
 
-# Inputs of every model: "full" = MODEL_FEATURES (7), "means" = the 4 means of MODEL_FEATURES
+# Inputs of every model: "full" = MODEL_FEATURES (8), "means" = the 4 means of MODEL_FEATURES
 Models:
   linear   : {kind: baseline, inputs: full}
   forest   : {kind: baseline, inputs: full}
