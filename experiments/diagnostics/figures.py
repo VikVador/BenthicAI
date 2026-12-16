@@ -51,7 +51,7 @@ MIN_PRESENT = 0.01
 PC = ccrs.PlateCarree()
 
 NAMES = {
-    "de": "Deposit feeding", "mi": "Biomixing", "ir": "Bio-irrigation", "dep": "Biodeposition", "total_abundance": "Total abundance",
+    "de": "Biodeposition", "mi": "Biomixing", "ir": "Bio-irrigation", "dep": "Deposit feeding", "total_abundance": "Total abundance",
     "body_mass": "Body mass", "life_span": "Life span", "sexuality": "Sexuality", "offspring_development": "Offspring development",
     "mobility": "Mobility", "posegrp": "Posegrp", "feeding_type": "Feeding type", "substratum_depth_occupancy": "Substratum depth",
     "endo_bioconstruction_type": "Bioconstruction type", "endo_bioconstruction_depth": "Bioconstruction depth",
