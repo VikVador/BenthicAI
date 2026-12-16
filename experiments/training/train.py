@@ -97,7 +97,6 @@ if __name__ == "__main__":
         predicted = gp.predict(fitted, X[evaluation], samples=config.Prediction.samples, seed=n)
         long_predictions(model, outer, inner, evaluation, T, predicted).to_csv(results / "runs" / f"{model}_{outer}_{inner}.csv", index=False)
 
-    @job(name="baseline", array=len(baseline_tasks), **cluster["baseline"])
     def fit_baseline(n: int) -> None:
         from joblib import Parallel, delayed
 
@@ -133,6 +132,10 @@ if __name__ == "__main__":
         pd.DataFrame([{"model": model, "outer": outer, "trait": t, **{k: str(v) for k, v in params.items()}} for t, params, _ in chosen]).to_csv(
             results / "runs" / f"{model}_{outer}_params.csv", index=False
         )
+
+    # A job array cannot be empty: the baseline job exists only when the configuration has baseline models
+    fit_baseline = job(name="baseline", array=len(baseline_tasks), **cluster["baseline"])(fit_baseline) if baseline_tasks else None
+    fit_gp = fit_gp if gp_tasks else None
 
     final_path = results / "final_gp.pt"
 
@@ -173,7 +176,7 @@ if __name__ == "__main__":
         ds.attrs = {"model": model, "scenario": scenario, "period": period, "max_depth": config.Final.max_depth, "samples": config.Final.samples}
         ds.to_netcdf(results / "maps" / f"{scenario}_{period}.nc")
 
-    @after(fit_gp, fit_baseline)
+    @after(*[j for j in (fit_gp, fit_baseline) if j is not None])
     @job(name="aggregate", **cluster["aggregate"])
     def aggregate() -> None:
         expected = [f"{m}_{o}_{i}.csv" for m, o, i in gp_tasks] + [f"{m}_{o}.csv" for m, o in baseline_tasks]
@@ -185,6 +188,7 @@ if __name__ == "__main__":
         if params:
             pd.concat(params, ignore_index=True).to_csv(results / "hyperparameters.csv", index=False)
 
-    jobs = {"gp": fit_gp, "baseline": fit_baseline, "final": map_final}
-    chosen = [jobs[name] for name in (args.only or jobs)]
-    schedule(*chosen, *([aggregate] if fit_gp in chosen or fit_baseline in chosen else []), name="BENTHIC", backend=args.backend, export="ALL")
+    jobs = {name: j for name, j in {"gp": fit_gp, "baseline": fit_baseline, "final": map_final}.items() if j is not None}
+    chosen = [jobs[name] for name in (args.only or jobs) if name in jobs]
+    trained = [j for j in (fit_gp, fit_baseline) if j is not None and j in chosen]
+    schedule(*chosen, *([aggregate] if trained else []), name="BENTHIC", backend=args.backend, export="ALL")
