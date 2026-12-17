@@ -55,7 +55,7 @@ Method
    - response_sd:   their standard deviation (how much the other inputs of the cell change the response).
 
 Reading the figures
-- One panel per trait: the 3 posegrp shares (episodic, opportunistics, precocial) and 3 bioturbation indices
+- One panel per trait: the 3 posegrp shares (episodic, opportunistic, precocial) and 3 bioturbation indices
   (biodeposition, biomixing, bioirrigation); all without unit, between 0 and 1.
 - White lines: contour lines, with their values. White dots: the {n} training stations.
 - Far from the white dots (warm water, low oxygen), no station was seen in training: the GP extrapolates there

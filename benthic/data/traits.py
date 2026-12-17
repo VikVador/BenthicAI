@@ -67,7 +67,7 @@ def targets(y: np.ndarray) -> dict[str, np.ndarray]:
 NAMES = {
     "de": "Biodeposition", "mi": "Biomixing", "ir": "Bioirrigation", "dep": "Deposit feeding",
     "total_abundance": "Total abundance",
-    "posegrp1": "Episodic", "posegrp2": "Opportunistics", "posegrp3": "Precocial",
+    "posegrp1": "Episodic", "posegrp2": "Opportunistic", "posegrp3": "Precocial",
     "body_mass": "Body mass", "life_span": "Life span", "sexuality": "Sexuality",
     "offspring_development": "Offspring development", "mobility": "Mobility", "posegrp": "Posegrp",
     "feeding_type": "Feeding type", "substratum_depth_occupancy": "Substratum depth",
