@@ -1,4 +1,4 @@
-<img  src="assets/header.gif"  />
+<img src="assets/banner.svg" />
 
 <hr>
 <p  align="center">
@@ -31,26 +31,18 @@ pre-commit install --config pre-commit.yml
 </p>
 <hr>
 
-The paths to the stations and to the high-resolution climate run are set in [config](benthic/config/__init__.py). From the root of the repository, every script submits its jobs to Slurm with [dawgz](https://github.com/francois-rozet/dawgz). First, the decadal inputs of the climate run, for the present and the four futures.
+The paths to the stations and to the high-resolution climate run are set in [config](benthic/config/__init__.py). Here are the instructions to regenerate every result, from the root of the repository: each script submits its jobs to Slurm with [dawgz](https://github.com/francois-rozet/dawgz), and starts once the previous one is done.
 
 ```
+# Decadal inputs of the climate run, for the present and the four futures
 python experiments/inputs/build_run_features.py
-```
 
-Then, the training, validation and testing of the four models by nested grouped k-fold, and the final Gaussian process with its maps.
-
-```
+# Training, validation and testing of the four models by nested grouped k-fold, then the final Gaussian process and its maps
 python experiments/training/train.py -c experiments/training/configs/train.yml
-```
 
-Finally, once these jobs are done, the scores, the diagnostics and the figures of the paper, in [results](experiments/diagnostics).
-
-```
+# Scores, diagnostics and figures of the paper, in experiments/diagnostics/results
 python experiments/results.py -c experiments/training/configs/train.yml
-```
 
-Optionally, the permutation importance of the inputs of the Gaussian process.
-
-```
+# (Optional) Permutation importance of the inputs of the Gaussian process
 python experiments/diagnostics/permutation.py -c experiments/training/configs/train.yml
 ```
