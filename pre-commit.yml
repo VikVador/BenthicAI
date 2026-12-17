@@ -4,26 +4,21 @@ repos:
   hooks:
     - id: ruff
       types_or: [python]
-      files: ^(benthic/|scripts/).*\.py$
+      files: ^(benthic/|experiments/).*\.py$
     - id: ruff-format
       args: [--diff]
       types_or: [python]
-      files: ^(benthic/|scripts/).*\.py$
+      files: ^(benthic/|experiments/).*\.py$
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v4.5.0
   hooks:
     - id: check-added-large-files
-      files: ^(benthic/|scripts/)
     - id: check-merge-conflict
-      files: ^(benthic/|scripts/)
     - id: end-of-file-fixer
-      files: ^(benthic/|scripts/)
     - id: mixed-line-ending
       args: [--fix=lf]
-      files: ^(benthic/|scripts/)
     - id: trailing-whitespace
-      files: ^(benthic/|scripts/)
     - id: check-toml
       files: pyproject.toml
     - id: check-yaml
-      files: ^scripts/.*\.ya?ml$
+      files: ^experiments/.*\.ya?ml$

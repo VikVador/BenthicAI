@@ -1,3 +1,7 @@
+> **Note (December 2026).** This document describes the development of the model and the earlier pipeline (`launch.sh`,
+> `run_gp_classifier.py`, `run_map.py`, ...), whose scripts were removed. The current pipeline is described in the
+> [README](../README.md); the model itself (`benthic/models/gp.py`) and its inputs are unchanged.
+
 # Benthic trait model trained on the HR climate run
 
 This document describes the model of the paper: its data, its configuration, how it is evaluated, what the
@@ -179,13 +183,17 @@ summing to 1).
 
 ### 4.1 Protocol
 
-- **Grouped cross-validation:** stations of the same run cell are never split between training and validation
-  (145 groups). 10 outer folds; test fold 0 is held out; on the rest, 3 repetitions × 5 folds = **15 validation
-  folds**, seed 1. Validation folds of a repetition are pooled (each station predicted once), then averaged over the
-  3 repetitions.
+- **Grouped cross-validation over all 193 stations:** stations of the same run cell are never split between
+  training and validation (145 groups); 3 repetitions × 5 folds = **15 folds**, seed 1. Validation folds of a
+  repetition are pooled (each station predicted once), then averaged over the 3 repetitions. There is no held-out
+  test fold: a single fold of about 20 stations is not a representative test (per-fold median R² ranged from −0.10
+  to 0.58 in a 10-fold check), so the skill is the cross-validation skill.
 - **Metrics:**
-  - **R² per trait:** 1 − SS_res/SS_tot summed over the stations and the modalities of the trait (a Brier skill
-    score for compositions). Effect traits are scored as shares, abundance on its own scale. Main metric.
+  - **R² per trait (main metric):** for every modality, R² = 1 − SS_res/SS_tot between the observed and the
+    predicted values over the stations; the R² of a trait is the plain mean over its modalities. Effect traits are
+    scored as shares, abundance on its linear scale. The pooled R² (SS_res and SS_tot summed over the stations and
+    the modalities, where modalities weigh by their variance; a Brier skill score for compositions) is kept as a
+    secondary column (`r2_pooled`).
   - **RMSE per trait,** in the trait's unit (share, index, abundance), next to the spread of the data
     ([cv_scores.py](../experiments/cv_scores.py)).
   - **Coverage** of the 90% predictive interval (target 0.90), and its width relative to the data's standard
@@ -195,68 +203,66 @@ summing to 1).
 - **Noise ceiling** ([run_ceiling.py](../experiments/run_ceiling.py), `ceiling_traits.csv`): the best R² reachable
   given the scatter between stations of the same run cell (29 cells with several stations, 77 stations),
   0.44–0.71 per trait. It's optimistic (replicates share campaign and lab).
-- **Test folds** (`STAGE=test`, pending): the frozen model on each of the 10 outer folds, trained on the 9 others,
-  so every station is predicted once. Test fold 0 (22 stations) was never used to choose the model; the other
-  folds were, inside the cross-validation. A single fold of about 20 stations is not a representative test: over
-  100 random draws of the split, its per-trait variance ranges from about half to 1.5 times that of all stations
-  (stratifying by zone and depth doesn't help), hence the 10 folds.
-- **Shuffle test** (`STAGE=shuffle`, pending for this model): the outputs shuffled across stations; R² should drop
-  to about 0, and the training R² says how much noise the model can fit (Section 9).
+- **Shuffle test** (`STAGE=shuffle`): the outputs shuffled across stations; R² should drop to about 0, and the
+  training R² says how much noise the model can fit (Section 9). On the 173-station CV: training R² median 0.019
+  (sklearn 0.003), validation −0.045 (sklearn −0.018), intervals widened to 3.75 data std with coverage 0.93.
 
 ### 4.2 Skill
 
-Final run: `gpc_hr_final` (8 Dec; log `cluster/logs/gpc_hr_final.log`, scores `gpc_hr_final_scores.csv` and
-`gpc_hr_final_scores_outputs.csv` from `python experiments/cv_scores.py gpc_hr_final`).
+Final run: `gpc_hr_cv` (10 Dec, all 193 stations; log `cluster/logs/gpc_hr_cv.log`, scores `gpc_hr_cv_scores.csv`
+and `gpc_hr_cv_scores_outputs.csv` from `python experiments/cv_scores.py gpc_hr_cv`).
 
-**Overall** (55 outputs): R² 0.285 (sklearn 0.292), median per output 0.278 (0.302); coverage of the 90% interval
-**0.900**; CRPS 0.444 (0.449); training R² median 0.50 (0.60), so the model learns less by heart than the reference.
+**Overall** (55 outputs): R² 0.283 (sklearn 0.276), median per output 0.257 (0.272); coverage of the 90% interval
+**0.900**; CRPS 0.445 (0.456); training R² median 0.48 (0.58), so the model learns less by heart than the reference.
 
 **Scales.** Every RMSE is in the unit of its trait, and is best read against the spread of the data (sd column):
-- **Shares** (proportion traits, effect traits as shares): fractions 0–1, so an RMSE of 0.079 = 7.9 percentage
+- **Shares** (proportion traits, effect traits as shares): fractions 0–1, so an RMSE of 0.071 = 7.1 percentage
   points. The RMSE is pooled over the modalities of the trait (all modalities of all stations).
-- **Indices** (de, mi, ir, dep): min–max scaled to 0–1 over the stations; station means 0.35–0.44, sd 0.16–0.20.
-  An RMSE of 0.13 = 13% of the observed range.
-- **Total abundance**: the unit of the trait tables (to be confirmed, Section 7). Over the 173 evaluated stations:
-  mean 62, median 59, sd 25, interquartile range 45–79, range 2–136. **RMSE 21** (sd 25); mean absolute error 17;
-  median absolute error 14, i.e. **24% of the observed value** at a typical station.
-- **RMSE / sd** is the share of the spread left unexplained (√(1 − R²) if the errors were unbiased): 0.65 for
-  sexuality, 0.83 for abundance, 0.93 for substratum depth.
+- **Indices** (de, mi, ir, dep): min–max scaled to 0–1 over the stations; sd 0.16–0.20. An RMSE of 0.14 = 14% of
+  the observed range.
+- **Total abundance**: the unit of the trait tables (to be confirmed, Section 7). Over the 193 stations: mean 64,
+  median 60, sd 25, interquartile range 48–80, range 2–136. **RMSE 22** (sd 25); mean absolute error 17; median
+  absolute error 15, i.e. **25% of the observed value** at a typical station.
+- **RMSE / sd** is the share of the spread left unexplained (√(1 − R²) if the errors were unbiased): 0.62 for
+  sexuality, 0.87 for abundance, 0.91 for substratum depth.
 
 **Per trait** (R², mean over 3 repetitions; RMSE in the unit of the trait, next to the spread of the data):
 
 | Trait | Ceiling | R² | sklearn R² | RMSE | Data sd | Coverage 90 |
 |---|---|---|---|---|---|---|
-| sexuality | 0.71 | **0.57** | 0.52 | 0.079 | 0.121 | 0.94 |
-| mobility | 0.68 | **0.51** | 0.49 | 0.069 | 0.098 | 0.90 |
-| offspring_development | 0.66 | **0.44** | 0.40 | 0.076 | 0.101 | 0.86 |
-| life_span | 0.52 | **0.37** | 0.34 | 0.069 | 0.087 | 0.93 |
-| dep | 0.56 | 0.33 | **0.37** | 0.128 | 0.157 | 0.94 |
-| sediment_mixing_type | 0.62 | **0.32** | (−0.7) | 0.073 | 0.088 | 0.91 |
-| total_abundance | 0.61 | 0.31 | **0.36** | 21 | 25 | – |
-| mi | 0.60 | 0.31 | 0.32 | 0.146 | 0.176 | 0.93 |
-| body_mass | 0.56 | **0.31** | 0.30 | 0.083 | 0.100 | 0.90 |
-| ir | 0.60 | 0.30 | 0.31 | 0.133 | 0.159 | 0.90 |
-| posegrp | 0.56 | **0.29** | 0.28 | 0.096 | 0.114 | 0.85 |
-| de | 0.57 | 0.27 | **0.33** | 0.168 | 0.196 | 0.91 |
-| ventilation_pumping | 0.48 | **0.23** | (−1.6) | 0.107 | 0.122 | 0.88 |
-| endo_bioconstruction_depth | 0.48 | **0.22** | (−0.5) | 0.068 | 0.077 | 0.91 |
-| endo_bioconstruction_type | 0.48 | **0.19** | (−1.4) | 0.094 | 0.105 | 0.89 |
-| feeding_type | 0.54 | 0.16 | 0.15 | 0.084 | 0.092 | 0.90 |
-| substratum_depth_occupancy | 0.44 | 0.16 | **0.20** | 0.063 | 0.068 | 0.92 |
+| sexuality | 0.71 | **0.62** | 0.57 | 0.071 | 0.115 | 0.94 |
+| mobility | 0.68 | **0.49** | 0.46 | 0.068 | 0.094 | 0.89 |
+| offspring_development | 0.66 | **0.45** | 0.40 | 0.073 | 0.098 | 0.86 |
+| life_span | 0.52 | **0.39** | 0.35 | 0.067 | 0.085 | 0.91 |
+| ir | 0.60 | 0.35 | 0.35 | 0.141 | 0.174 | 0.92 |
+| body_mass | 0.56 | **0.33** | 0.30 | 0.079 | 0.097 | 0.89 |
+| sediment_mixing_type | 0.62 | **0.33** | (−1.2) | 0.071 | 0.086 | 0.90 |
+| dep | 0.56 | 0.32 | 0.31 | 0.135 | 0.164 | 0.94 |
+| mi | 0.60 | 0.31 | **0.33** | 0.152 | 0.184 | 0.93 |
+| posegrp | 0.56 | **0.31** | 0.28 | 0.093 | 0.112 | 0.86 |
+| total_abundance | 0.61 | 0.25 | **0.28** | 22 | 25 | – |
+| de | 0.56 | **0.24** | 0.22 | 0.173 | 0.199 | 0.91 |
+| ventilation_pumping | 0.49 | **0.23** | (−0.3) | 0.105 | 0.120 | 0.88 |
+| endo_bioconstruction_depth | 0.48 | **0.20** | (−0.3) | 0.068 | 0.076 | 0.92 |
+| feeding_type | 0.55 | **0.18** | 0.11 | 0.080 | 0.089 | 0.90 |
+| endo_bioconstruction_type | 0.49 | **0.18** | (−0.6) | 0.094 | 0.103 | 0.89 |
+| substratum_depth_occupancy | 0.44 | 0.17 | 0.17 | 0.061 | 0.067 | 0.92 |
 
 Bold: the better of the two models when the difference is at least 0.02. Values in brackets: sklearn's effect
 traits converted to shares, not valid compositions (Section 3.6).
 
-- **On average 54% of the noise ceiling.** Best: sexuality, mobility, offspring development (66–80% of their
-  ceiling); weakest: feeding type and substratum depth (R² 0.16, 30–37%).
-- **The classifier wins on 11 of 17 traits**, and is the only valid model for the 4 effect traits. sklearn is better
-  on abundance (0.36 vs 0.31), on de and dep (by 0.04–0.06) and on substratum depth.
-- **Calibration:** 90% intervals cover 0.85–0.94 of the stations per trait (0.90 overall). The indices, with the
-  Beta likelihood, cover 0.90–0.94 (0.83–0.87 with the earlier two-class model). Slightly over-confident:
-  posegrp (0.85) and offspring development (0.86).
-- **RMSE vs spread:** errors are 65–93% of the spread of the data (sexuality 0.079 vs 0.121; abundance 21 vs 25).
+- **On average 54% of the noise ceiling.** Best: sexuality, life span, mobility (72–86% of their ceiling); weakest:
+  feeding type, endo-bioconstruction type and substratum depth (R² 0.17–0.18, 34–39%).
+- **The classifier wins on 13 of 17 traits**, and is the only valid model for the 4 effect traits. sklearn is better
+  on abundance (0.28 vs 0.25) and mi (by 0.02), and equal on ir and substratum depth.
+- **Calibration:** 90% intervals cover 0.86–0.94 of the stations per trait (0.90 overall). The indices, with the
+  Beta likelihood, cover 0.91–0.94 (0.83–0.87 with the earlier two-class model). Slightly over-confident:
+  posegrp and offspring development (0.86).
+- **RMSE vs spread:** errors are 62–91% of the spread of the data (sexuality 0.071 vs 0.115; abundance 22 vs 25).
   Most of the variation between single stations stays unexplained, as the noise ceiling already says: replicate
   stations differ a lot from each other.
+- **Same skill as the earlier 15-fold CV on 173 stations** (`gpc_hr_final`: R² 0.285, per-trait median 0.309;
+  now 0.310): adding the 20 stations of the former test fold changes no conclusion.
 
 ---
 
@@ -411,11 +417,10 @@ STAGE=features bash cluster/jobs/launch.sh
 python experiments/run_ceiling.py
 
 # 3. Cross-validation (about 40 min), its checks, and the scores
-STAGE=cv bash cluster/jobs/launch.sh           # gpc_hr_final_*.csv
-STAGE=test bash cluster/jobs/launch.sh         # gpc_hr_final_test_*.csv
-STAGE=shuffle bash cluster/jobs/launch.sh      # gpc_hr_final_shuffle_*.csv
-python experiments/cv_scores.py gpc_hr_final
-python experiments/summarize_lengthscales.py gpc_hr_final
+STAGE=cv bash cluster/jobs/launch.sh           # gpc_hr_cv_*.csv
+STAGE=shuffle bash cluster/jobs/launch.sh      # gpc_hr_cv_shuffle_*.csv
+python experiments/cv_scores.py gpc_hr_cv
+python experiments/summarize_lengthscales.py gpc_hr_cv
 
 # 4. Maps: present and 4 futures, with the propagated version (about 20 min each)
 STAGE=maps bash cluster/jobs/launch.sh
@@ -443,7 +448,7 @@ The launcher refuses to overwrite: set `NAME=` (CV stages) or `TAG=` (maps) for 
   mean: the direction of a change is more reliable than its size. Check `mess` and `nn_distance_ratio` before
   reading a map.
 - **Skill.** On average the model reaches 54% of the noise ceiling (the best R² reachable from the stations);
-  feeding type and substratum depth are weakly predicted (R² 0.16).
+  feeding type and substratum depth are weakly predicted (R² 0.17–0.18).
 - **Indices** are scaled to the range of the stations, so predictions can't go beyond the observed extremes.
 - **Abundance unit to confirm.** If the trait tables were built from log10(density + 1), "total abundance" is a sum
   of log-densities, not individuals per m², and a −30% change must be described accordingly.
@@ -460,14 +465,14 @@ The launcher refuses to overwrite: set `NAME=` (CV stages) or `TAG=` (maps) for 
 | [benthic/config/__init__.py](../benthic/config/__init__.py) | paths (`FOLDER_HR_RUNS`, `HR_PERIODS`, `FOLDER_RUN_FEATURES`, `FOLDER_MAPS`) |
 | [benthic/data/const.py](../benthic/data/const.py) | outputs and their groups; the inputs of the model (`MODEL_FEATURES`) |
 | [benthic/data/climate.py](../benthic/data/climate.py) | run variables, `read_run_features`, `run_station_features` |
-| [benthic/data/dataset.py](../benthic/data/dataset.py) | grouped folds (`input_groups`, `group_kfold`, `get_datasets`) |
+| [benthic/data/dataset.py](../benthic/data/dataset.py) | grouped folds (`input_groups`, `group_kfold`, `cv_splits`) |
 | [benthic/model.py](../benthic/model.py) | the model (`CONFIG`, `fit_classifier`, `predict_classifier`) and the sklearn reference |
 | [benthic/evaluation.py](../benthic/evaluation.py) | R² per trait, coverage, CRPS, noise ceiling |
 | [benthic/maps.py](../benthic/maps.py), [benthic/plots.py](../benthic/plots.py) | map prediction, extrapolation layers (MESS), quick-look plots |
 | [experiments/build_run_features.py](../experiments/build_run_features.py) | decadal inputs and σ from the daily run |
 | [experiments/select_run_features.py](../experiments/select_run_features.py) | correlations and year-to-year noise of the candidate inputs |
 | [experiments/run_ceiling.py](../experiments/run_ceiling.py) | noise ceiling |
-| [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) | cross-validation, test folds, shuffle test |
+| [experiments/run_gp_classifier.py](../experiments/run_gp_classifier.py) | cross-validation, shuffle test |
 | [experiments/cv_scores.py](../experiments/cv_scores.py) | R² and RMSE per trait and output |
 | [experiments/summarize_lengthscales.py](../experiments/summarize_lengthscales.py) | which inputs every trait uses |
 | [experiments/run_map.py](../experiments/run_map.py) | maps (present, futures, propagated version, sensitivity test) |
@@ -485,7 +490,7 @@ The launcher refuses to overwrite: set `NAME=` (CV stages) or `TAG=` (maps) for 
 | Path | Content |
 |---|---|
 | `/gpfs/scratch/acad/bsmfc/fadobbat/run_features/*.nc` | decadal inputs and σ of the 5 periods |
-| `gpc_hr_final_*.csv` (repository root) | cross-validation: per output, per trait, per fold, per station (`_predictions.csv`), lengthscales, scores |
+| `gpc_hr_cv_*.csv` (repository root) | cross-validation: per output, per trait, per fold, per station (`_predictions.csv`), lengthscales, scores |
 | `ceiling_traits.csv`, `ceiling_outputs.csv` | noise ceiling |
 | `final_maps/HR_ECE_*_final*.nc`, `final_maps/*.png` | final maps (1.4 GB) and their quick-looks |
 | `map_plots/` | summaries and figures |
@@ -508,7 +513,7 @@ their numbers are not comparable to Section 4 but the conclusions on the model c
    a log-normal prior on them, and an **exponential** amplitude prior (a log-normal one around 1 forbade flat
    functions and made up structure on noise): training R² on shuffled outputs 0.019 (sklearn 0.030). A narrower
    prior (log-sd 0.3) gave nothing; a Student-t likelihood for abundance failed (exp of heavy tails).
-4. **Inputs** (CV on the HR run, 15 folds; R² over the 55 outputs):
+4. **Inputs** (CV on the HR run, 15 folds on the 173 stations outside the former test fold; R² over the 55 outputs):
 
    | Inputs | σ in training | R² | sklearn |
    |---|---|---|---|

@@ -1,145 +1,302 @@
-r"""Map figures: quick-look maps and the sampled stations."""
+r"""Style and maps of the figures: the present and the four futures of the final GP (experiments/training/train.py).
 
+    - style:  the matplotlib style of every figure (one font size, mathematics in Computer Modern),
+    - Maps:   the fields of the maps of the final GP on the grid of the run, the geography (coasts, borders, rivers,
+              stations), and block, the present as a large map with the four futures as a 2 x 2 grid, one colorbar,
+    - relative, relative_sd: the relative change since the present and the relative standard deviation [%].
+
+Maps need cartopy (a dependency of the package).
+"""
+
+import cartopy.crs as ccrs
+import cartopy.feature as cfeature
 import matplotlib.pyplot as plt
 import numpy as np
+import torch
 import xarray as xr
 
+from cartopy.mpl.feature_artist import FeatureArtist
+from matplotlib.ticker import FormatStrFormatter
+from pathlib import Path
 
-def plot_maps(
-    lat,
-    lon,
-    values,
-    output_name,
-    bathy_nc_path=None,
-    bathy_var_name="bathymetry",
-    zoom_in=(26.5, 32.0, 41.95, 47.0),
-    bathy_contours=(25, 50, 100, 150),
-    cmap="viridis",
-    vmin=None,
-    vmax=None,
-    show_coastline=True,
-    coastline_level=0.0,
-    coastline_color="black",
-    coastline_linewidth=1.0,
-    show=False,
-):
-    """Plot full and zoomed maps for a single variable using lat/lon and values vectors.
+# isort: split
+from benthic.config import PATH_DATASET_COORDINATES
 
-    If bathymetry contains NaNs, coastline is drawn from the NaN boundary (sea/land mask).
-    Otherwise, coastline is drawn from the bathymetry contour at coastline_level.
-    """
-    lat = np.asarray(lat).ravel()
-    lon = np.asarray(lon).ravel()
-    values = np.asarray(values).ravel()
+# fmt: off
+#
+# ----- The five maps of the final GP: present, then the futures as rows (scenarios) and columns (periods)
+#
+PERIODS = {
+    "ECE_hist_2008-2018":   "Present\n2008–2018",
+    "ECE_ssp126_2040-2050": "SSP1-2.6\n2040–2050",
+    "ECE_ssp126_2090-2100": "SSP1-2.6\n2090–2100",
+    "ECE_ssp585_2040-2050": "SSP5-8.5\n2040–2050",
+    "ECE_ssp585_2090-2100": "SSP5-8.5\n2090–2100",
+}
+PRESENT   = "ECE_hist_2008-2018"
+FUTURES   = [["ECE_ssp126_2040-2050", "ECE_ssp126_2090-2100"], ["ECE_ssp585_2040-2050", "ECE_ssp585_2090-2100"]]
+SCENARIOS = ["SSP1-2.6", "SSP5-8.5"]
+DECADES   = ["2040–2050", "2090–2100"]
 
-    if not (len(lat) == len(lon) == len(values)):
-        raise ValueError(
-            f"lat, lon, and values must have equal length. "
-            f"Got {len(lat)}, {len(lon)}, {len(values)}"
+# ----- Geography: the NW shelf, land and sea colours, the projection
+#
+EXTENT    = [27.4, 33.7, 41.9, 46.7]
+LAND, SEA = "#f4f4f4", "#c9ced3"
+PC        = ccrs.PlateCarree()
+
+# ----- Relative quantities [%] are masked where the present value (the mean) is below MIN_PRESENT
+#
+MIN_PRESENT = 0.01
+RELATIVE_SD = r"Relative SD [$\%$]"
+
+# ----- Size of the figures of the paper: the full width of a page, the height of one block, one font size
+#
+WIDTH, BLOCK, FONT = 7.2, 2.55, 8
+# fmt: on
+
+STYLE = {
+    "font.size": 10,
+    "mathtext.fontset": "cm",
+    "axes.titlesize": 10.5,
+    "axes.labelsize": 10,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+    "legend.fontsize": 9,
+    "axes.titlepad": 8,
+    "axes.labelpad": 8,
+    "xtick.major.pad": 4,
+    "ytick.major.pad": 4,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.grid": False,
+    "figure.dpi": 110,
+    "savefig.dpi": 256,
+    "figure.constrained_layout.h_pad": 0.08,
+    "figure.constrained_layout.w_pad": 0.08,
+    "figure.constrained_layout.hspace": 0.06,
+    "figure.constrained_layout.wspace": 0.04,
+}
+
+
+def style(constrained: bool = True):
+    r"""Sets the style of the figures; constrained=False for the figures laid out by hand (paper)."""
+    plt.rcParams.update(STYLE)
+    plt.rcParams["figure.constrained_layout.use"] = constrained
+
+
+def bold(name: str) -> str:
+    r"""A name in bold mathematics (in the font of the text with set_math_fontfamily), hyphens kept as text."""
+    return "-".join(r"$\mathbf{" + part.replace(" ", r"\ ") + "}$" for part in name.split("-"))
+
+
+def relative(future: np.ndarray, present: np.ndarray) -> np.ndarray:
+    r"""Relative change 100 (future - present) / present [%], masked where the present is below MIN_PRESENT."""
+    safe = np.where(present > 0, present, np.nan)
+    return np.where(present >= MIN_PRESENT, 100 * (future - present) / safe, np.nan)
+
+
+def relative_sd(sd: np.ndarray, mean: np.ndarray) -> np.ndarray:
+    r"""Relative standard deviation 100 SD / mean [%], masked where the mean is below MIN_PRESENT."""
+    return np.where(mean >= MIN_PRESENT, 100 * sd / np.where(mean > 0, mean, np.nan), np.nan)
+
+
+def save(fig, path: Path, formats: tuple = ("pdf", "png"), **kwargs):
+    r"""Saves a figure of the paper in every format (PDF and PNG at 300 dpi), then closes it."""
+    for ext in formats:
+        fig.savefig(
+            path.with_suffix(f".{ext}"), dpi=300, bbox_inches="tight", pad_inches=0.03, **kwargs
         )
+    plt.close(fig)
 
 
-    bathy_ds = None
-    bathy_lon = None
-    bathy_lat = None
-    bathy_values = None
-    bathy_has_nan = False
+class Maps:
+    r"""The maps of the final GP (<results>/maps/<scenario>_<period>.nc) and the stations, on the grid of the run."""
 
-    if bathy_nc_path is not None:
-        bathy_ds = xr.open_dataset(bathy_nc_path)
-        if bathy_var_name not in bathy_ds:
-            raise ValueError(f"Variable '{bathy_var_name}' not found in {bathy_nc_path}")
-        if "lat" not in bathy_ds or "lon" not in bathy_ds:
-            raise ValueError("Bathymetry dataset must contain 'lat' and 'lon' variables.")
+    def __init__(self, results: Path):
+        self.out = results / "figures"
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.maps = {p: xr.open_dataset(results / "maps" / f"{p}.nc") for p in PERIODS}
+        lat2, lon2 = (
+            self.maps[PRESENT].nav_lat.values.copy(),
+            self.maps[PRESENT].nav_lon.values.copy(),
+        )
+        lat2[lat2 <= 0], lon2[lon2 <= 0] = np.nan, np.nan
+        self.lat, self.lon = np.nanmax(lat2, axis=1), np.nanmax(lon2, axis=0)
+        self.stations = torch.load(PATH_DATASET_COORDINATES, weights_only=True).numpy()
 
-        bathy_lon = bathy_ds["lon"].values
-        bathy_lat = bathy_ds["lat"].values
-        bathy_values = np.asarray(bathy_ds[bathy_var_name].values)
+    def field(self, period: str, name: str) -> np.ndarray:
+        return self.maps[period][name].values.astype(float)
 
-        finite_count = int(np.isfinite(bathy_values).sum())
-        if finite_count == 0:
-            raise ValueError(
-                f"Bathymetry '{bathy_var_name}' contains only NaNs in {bathy_nc_path}."
+    def geography(
+        self,
+        ax,
+        left: bool,
+        bottom: bool,
+        extent: list = EXTENT,
+        size: float = 9.5,
+        ticks: tuple = ([28, 30, 32], [42, 44, 46]),
+        marker: float = 2,
+        rivers: str = "#4a6f8a",
+        stations: bool = True,
+    ):
+        r"""Sea, land, coasts, borders, rivers (rasterized: light PDFs), the stations, and the ticks on the left and
+        bottom sides only if asked."""
+        ax.set_extent(extent, crs=PC)
+        ax.set_facecolor(SEA)
+        ax.add_feature(
+            cfeature.LAND.with_scale("10m"), facecolor=LAND, edgecolor="none", zorder=0.5
+        )
+        ax.add_feature(
+            cfeature.COASTLINE.with_scale("10m"), edgecolor="black", linewidth=0.4, zorder=3
+        )
+        ax.add_feature(
+            cfeature.BORDERS.with_scale("10m"),
+            edgecolor="black",
+            linewidth=0.25,
+            linestyle=":",
+            zorder=3,
+        )
+        width = 0.3 if rivers == "black" else 0.5
+        ax.add_feature(
+            cfeature.RIVERS.with_scale("10m"), edgecolor=rivers, linewidth=width, zorder=3
+        )
+        for child in ax.get_children():
+            if isinstance(child, FeatureArtist):
+                child.set_rasterized(True)
+        if stations:
+            ax.scatter(
+                self.stations[:, 1],
+                self.stations[:, 0],
+                s=marker,
+                c="white",
+                edgecolors="black",
+                linewidths=0.2,
+                transform=PC,
+                zorder=5,
             )
+        g = ax.gridlines(
+            draw_labels=True,
+            linewidth=0.4,
+            color="black",
+            alpha=0.2,
+            xlocs=ticks[0],
+            ylocs=ticks[1],
+            zorder=4,
+        )
+        g.top_labels = g.right_labels = False
+        g.left_labels, g.bottom_labels = left, bottom
+        g.xformatter = g.yformatter = FormatStrFormatter("%g")
+        g.xlabel_style = g.ylabel_style = dict(size=size)
 
-        bathy_has_nan = bool(np.isnan(bathy_values).any())
-
-    valid = np.isfinite(lon) & np.isfinite(lat) & np.isfinite(values)
-
-    # Zoomed map (NW shelf)
-    zoom_mask = (
-        valid
-        & (lon >= zoom_in[0])
-        & (lon <= zoom_in[1])
-        & (lat >= zoom_in[2])
-        & (lat <= zoom_in[3])
-    )
-
-    fig, ax = plt.subplots(figsize=(10, 10))
-    sc = ax.scatter(
-        lon[zoom_mask],
-        lat[zoom_mask],
-        c=values[zoom_mask],
-        cmap=cmap,
-        s=40,
-        edgecolors="none",
-        vmin=vmin,
-        vmax=vmax,
-    )
-
-    if bathy_ds is not None:
-        ax.contour(
-            bathy_lon,
-            bathy_lat,
-            bathy_values,
-            levels=bathy_contours,
-            colors="#FFFFFF",
-            linewidths=0.8,
+    def draw(self, ax, f: np.ndarray, cmap, norm):
+        return ax.pcolormesh(
+            self.lon,
+            self.lat,
+            f,
+            cmap=cmap,
+            norm=norm,
+            transform=PC,
+            shading="nearest",
+            zorder=1,
+            rasterized=True,
         )
 
-        if show_coastline:
-            if bathy_has_nan:
-                sea_mask = np.isfinite(bathy_values).astype(float)
-                ax.contour(
-                    bathy_lon,
-                    bathy_lat,
-                    sea_mask,
-                    levels=[0.5],
-                    colors=coastline_color,
-                    linewidths=coastline_linewidth,
+    def overlay(self, ax, period: str, name: str):
+        r"""Drawn over every map of a block (nothing here)."""
+
+    def block(
+        self,
+        fig,
+        spec,
+        fields: dict,
+        cmap,
+        norm,
+        label: str,
+        name: str = "",
+        extend: str = "both",
+        ticks=None,
+        labelpad: float = 15,
+        top: bool = True,
+        bottom: bool = True,
+    ):
+        r"""The present (large, with the stations) and the 4 futures (2 x 2) of {period: field} in a gridspec cell,
+        with one colorbar.
+
+        Blocks stacked in a figure share their axes: only the top blocks have the column titles, only the bottom
+        ones the longitudes. The name of the variable is passed to overlay.
+        """
+        inner = spec.subgridspec(2, 5, width_ratios=[1, 1, 1, 1, 0.07], wspace=0.06, hspace=0.08)
+        big = fig.add_subplot(inner[:, 0:2], projection=PC)
+        image = self.draw(big, fields[PRESENT], cmap, norm)
+        self.geography(big, left=True, bottom=bottom, size=FONT, rivers="black")
+        self.overlay(big, PRESENT, name)
+        if top:
+            big.set_title("2008–2018", fontsize=FONT + 1)
+        big.annotate(
+            r"Latitude [$^\circ$N]",
+            (0, 0.5),
+            (-21, 0),
+            xycoords="axes fraction",
+            textcoords="offset points",
+            rotation=90,
+            ha="right",
+            va="center",
+            fontsize=FONT,
+        )
+        if bottom:
+            big.annotate(
+                r"Longitude [$^\circ$E]",
+                (0.5, 0),
+                (0, -17),
+                xycoords="axes fraction",
+                textcoords="offset points",
+                ha="center",
+                va="top",
+                fontsize=FONT,
+            )
+        for r, row in enumerate(FUTURES):
+            for c, period in enumerate(row):
+                ax = fig.add_subplot(inner[r, 2 + c], projection=PC)
+                self.draw(ax, fields[period], cmap, norm)
+                self.geography(
+                    ax,
+                    left=False,
+                    bottom=bottom and r == 1,
+                    size=FONT - 1,
+                    rivers="black",
+                    stations=False,
                 )
-            else:
-                ax.contour(
-                    bathy_lon,
-                    bathy_lat,
-                    bathy_values,
-                    levels=[coastline_level],
-                    colors=coastline_color,
-                    linewidths=coastline_linewidth,
+                self.overlay(ax, period, name)
+                if bottom and r == 1 and c == 0:
+                    ax.annotate(
+                        r"Longitude [$^\circ$E]",
+                        (1.04, 0),
+                        (0, -17),
+                        xycoords="axes fraction",
+                        textcoords="offset points",
+                        ha="center",
+                        va="top",
+                        fontsize=FONT,
+                    )
+                if top and r == 0:
+                    ax.set_title(DECADES[c], fontsize=FONT + 1)
+                ax.annotate(
+                    SCENARIOS[r],
+                    (0, 1),
+                    (2.5, -2.5),
+                    xycoords="axes fraction",
+                    textcoords="offset points",
+                    ha="left",
+                    va="top",
+                    fontsize=FONT - 3,
+                    fontweight="bold",
+                    bbox=dict(
+                        boxstyle="square,pad=0.15", facecolor="white", edgecolor="none", alpha=0.8
+                    ),
                 )
-
-    ax.set_xlim(zoom_in[0], zoom_in[1])
-    ax.set_ylim(zoom_in[2], zoom_in[3])
-    ax.set_xlabel("Longitude")
-    ax.set_ylabel("Latitude")
-    ax.set_title(f"zoom_{output_name}")
-    cb = fig.colorbar(sc, ax=ax)
-    cb.set_label(output_name)
-    ax.grid(False)
-
-    if show:
-        plt.show()
-    if bathy_ds is not None:
-        bathy_ds.close()
-    return fig
-
-
-
-def plot_stations(ax, coords: np.ndarray, size: float = 10, label: str = "stations"):
-    r"""Mark the sampled stations on a map axis, as small white dots with a black edge.
-
-    coords: (n, 2+) array of lat, lon (station_coordinates.pt); stations sharing a position are drawn once.
-    """
-    coords = np.unique(np.asarray(coords)[:, :2], axis=0)
-    ax.scatter(coords[:, 1], coords[:, 0], s=size, c="white", edgecolors="black", linewidths=0.5, zorder=10, label=label)
-    return ax
+        cax = fig.add_subplot(inner[:, 4])
+        bar = fig.colorbar(image, cax=cax, extend=extend, ticks=ticks)
+        bar.set_label(label, fontsize=FONT, rotation=270, labelpad=labelpad)
+        bar.ax.yaxis.label.set_math_fontfamily("dejavusans")  # a bold name in the font of the text
+        bar.ax.tick_params(labelsize=FONT - 1)
+        cax.set_box_aspect(None)
