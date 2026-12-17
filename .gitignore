@@ -187,3 +187,4 @@ notebooks/
 
 # Results of experiments/training/train.py (unpublished: kept on the cluster only)
 experiments/diagnostics/results*/
+/*.zip

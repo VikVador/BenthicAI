@@ -23,6 +23,17 @@ RUN_VARIABLES = {
     "botstress": "botstress",
 }
 RUN_STATS = ("mean", "std", "min")
+# Name and unit of every variable of RUN_VARIABLES, for the figures
+RUN_NAMES = {
+    "votemper": ("Bottom temperature", r"[$^\circ$C]"),
+    "dox": ("Bottom oxygen", r"[$\mathrm{mmol\,m^{-3}}$]"),
+    "poc": ("Bottom POC", r"[$\mathrm{mmol\,C\,m^{-3}}$]"),
+    "par": ("Bottom light", r"[$\mathrm{W\,m^{-2}}$]"),
+    "fCSED": ("Fast sediment carbon", r"[$\mathrm{mmol\,C\,m^{-2}}$]"),
+    "sCSED": ("Slow sediment carbon", r"[$\mathrm{mmol\,C\,m^{-2}}$]"),
+    "botfluxPOC": ("Bottom POC flux", r"[$\mathrm{mmol\,C\,m^{-2}\,s^{-1}}$]"),
+    "botstress": ("Bottom stress", r"[$\mathrm{N\,m^{-2}}$]"),
+}
 # Bottom oxygen below which a day is hypoxic (mmol O2 / m3), as DOX_bottom_hypoxia_days of the run files
 HYPOXIA_THRESHOLD = 62.5
 # Feature read from the grid of the run rather than from the decadal fields: depth of the cell (m), sigma 0.

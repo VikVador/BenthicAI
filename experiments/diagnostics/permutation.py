@@ -33,7 +33,10 @@ from benthic.data.traits import TRAITS, targets
 from benthic.evaluation import r2_columns
 from benthic.models import gp
 
-GROUPS = {"temperature": ["votemper_mean", "votemper_min"], "oxygen": ["dox_mean", "dox_min", "dox_std"]}
+GROUPS = {
+    "temperature": ["votemper_mean", "votemper_min"],
+    "oxygen": ["dox_mean", "dox_min", "dox_std"],
+}
 
 
 def markdown(table: pd.DataFrame, columns: list, label: str) -> str:
@@ -46,10 +49,25 @@ def markdown(table: pd.DataFrame, columns: list, label: str) -> str:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Permutation importance of the inputs of the GP on the inner validation folds.")
-    parser.add_argument("--config", "-c", type=str, required=True, help="Configuration of experiments/training/train.py.")
-    parser.add_argument("--permutations", type=int, default=5, help="Permutations of every input or group, per fold.")
-    parser.add_argument("--samples", type=int, default=128, help="Posterior samples of the GP per station.")
+    parser = argparse.ArgumentParser(
+        description="Permutation importance of the inputs of the GP on the inner validation folds."
+    )
+    parser.add_argument(
+        "--config",
+        "-c",
+        type=str,
+        required=True,
+        help="Configuration of experiments/training/train.py.",
+    )
+    parser.add_argument(
+        "--permutations",
+        type=int,
+        default=5,
+        help="Permutations of every input or group, per fold.",
+    )
+    parser.add_argument(
+        "--samples", type=int, default=128, help="Posterior samples of the GP per station."
+    )
     args = parser.parse_args()
 
     config = OmegaConf.load(args.config)
@@ -63,7 +81,11 @@ if __name__ == "__main__":
     features = list(MODEL_FEATURES)
     stations = load_stations(features)
     X, T = stations["X"], targets(stations["y"])
-    conditions = {"none": []} | {g: [features.index(f) for f in fs] for g, fs in GROUPS.items()} | {f: [j] for j, f in enumerate(features)}
+    conditions = (
+        {"none": []}
+        | {g: [features.index(f) for f in fs] for g, fs in GROUPS.items()}
+        | {f: [j] for j, f in enumerate(features)}
+    )
     tasks = [(o, i) for o in range(k_outer) for i in range(k_inner)]
 
     @job(name="permutation", array=len(tasks), **cluster)
@@ -79,29 +101,65 @@ if __name__ == "__main__":
             for p in range(1 if name == "none" else args.permutations):
                 X_val = X[validation].copy()
                 if columns:
-                    X_val[:, columns] = X[rng.choice(pool, size=len(validation), replace=False)][:, columns]
+                    X_val[:, columns] = X[rng.choice(pool, size=len(validation), replace=False)][
+                        :, columns
+                    ]
                 predicted = gp.predict(fitted, X_val, samples=args.samples, seed=n)
                 for trait, modalities in TRAITS.items():
-                    mean = predicted[trait][0] if isinstance(predicted[trait], tuple) else predicted[trait]
+                    mean = (
+                        predicted[trait][0]
+                        if isinstance(predicted[trait], tuple)
+                        else predicted[trait]
+                    )
                     for k, modality in enumerate(modalities):
-                        frames.append(pd.DataFrame({
-                            "condition": name, "permutation": p, "outer": outer, "inner": inner, "trait": trait, "modality": modality,
-                            "station": validation, "observed": T[trait][validation, k], "predicted": mean[:, k],
-                        }))
-        pd.concat(frames, ignore_index=True).to_csv(out / "runs" / f"{outer}_{inner}.csv", index=False)
+                        frames.append(
+                            pd.DataFrame({
+                                "condition": name,
+                                "permutation": p,
+                                "outer": outer,
+                                "inner": inner,
+                                "trait": trait,
+                                "modality": modality,
+                                "station": validation,
+                                "observed": T[trait][validation, k],
+                                "predicted": mean[:, k],
+                            })
+                        )
+        pd.concat(frames, ignore_index=True).to_csv(
+            out / "runs" / f"{outer}_{inner}.csv", index=False
+        )
 
     @after(run)
     @job(name="permutation_tables", **dict(config.Cluster.aggregate))
     def tables() -> None:
-        data = pd.concat([pd.read_csv(out / "runs" / f"{o}_{i}.csv") for o, i in tasks], ignore_index=True)
+        data = pd.concat(
+            [pd.read_csv(out / "runs" / f"{o}_{i}.csv") for o, i in tasks], ignore_index=True
+        )
         rows = []
-        for (condition, p, outer, trait), frame in data.groupby(["condition", "permutation", "outer", "trait"]):
+        for (condition, p, outer, trait), frame in data.groupby([
+            "condition",
+            "permutation",
+            "outer",
+            "trait",
+        ]):
             true = frame.pivot(index="station", columns="modality", values="observed")
             pred = frame.pivot(index="station", columns="modality", values="predicted")
             r2 = r2_columns(true.values, pred.values)
-            rows += [{"condition": condition, "permutation": p, "outer": outer, "trait": trait, "modality": m, "r2": v} for m, v in zip(true.columns, r2)]
+            rows += [
+                {
+                    "condition": condition,
+                    "permutation": p,
+                    "outer": outer,
+                    "trait": trait,
+                    "modality": m,
+                    "r2": v,
+                }
+                for m, v in zip(true.columns, r2)
+            ]
         scores = pd.DataFrame(rows)
-        mean = scores.groupby(["condition", "trait", "modality"])["r2"].mean().unstack("condition")  # over permutations and outer folds
+        mean = (
+            scores.groupby(["condition", "trait", "modality"])["r2"].mean().unstack("condition")
+        )  # over permutations and outer folds
         base = mean["none"]
         importance = pd.DataFrame({c: base - mean[c] for c in conditions if c != "none"})
         importance.insert(0, "R2", base)
@@ -111,8 +169,10 @@ if __name__ == "__main__":
         per_mod = importance.copy()
         per_mod.index = [f"{t} · {m}" if m != t else t for t, m in per_mod.index]
         text = "\n\n".join([
-            "## GROUPS, per trait\n\n" + markdown(per_trait.sort_values("R2", ascending=False), list(GROUPS), "Trait"),
-            "## SINGLE INPUTS, per trait\n\n" + markdown(per_trait.sort_values("R2", ascending=False), features, "Trait"),
+            "## GROUPS, per trait\n\n"
+            + markdown(per_trait.sort_values("R2", ascending=False), list(GROUPS), "Trait"),
+            "## SINGLE INPUTS, per trait\n\n"
+            + markdown(per_trait.sort_values("R2", ascending=False), features, "Trait"),
             "## GROUPS, per modality\n\n" + markdown(per_mod, list(GROUPS), "Modality"),
             "## SINGLE INPUTS, per modality\n\n" + markdown(per_mod, features, "Modality"),
         ])

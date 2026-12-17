@@ -1,8 +1,8 @@
-# Training of the 4 models by nested grouped k-fold, and of the final GP (experiments/training/train.py).
+# The 4 models by nested grouped k-fold (10 outer, 20 inner folds), and the final GP with its maps (experiments/training/train.py).
 
 Splits:
-  k_outer : 5   # outer folds: test
-  k_inner : 10  # inner folds of every outer fold: validation
+  k_outer : 10  # outer folds: test
+  k_inner : 20  # inner folds of every outer fold: validation
   seed    : 1
 
 # Inputs of every model: "full" = MODEL_FEATURES (8), "means" = the 4 means of MODEL_FEATURES

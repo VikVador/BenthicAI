@@ -2,13 +2,15 @@
 name = "benthic"
 version = "1.0.0"
 dependencies = [
+  "cartopy==0.24.1",
   "dask==2024.6.2",
+  "dawgz==1.0.4",
   "gpytorch==1.15.2",
   "matplotlib==3.9.0",
   "netCDF4==1.7.0",
-  "omegaconf==2.3.0",
   "numcodecs<0.13.0",
   "numpy==1.24.4",
+  "omegaconf==2.3.0",
   "pandas==2.3.3",
   "scikit-learn==1.8.0",
   "scipy==1.15.3",
@@ -19,9 +21,6 @@ dependencies = [
 
 [project.optional-dependencies]
 all = [
-  "dawgz==1.0.4",
-  "jupyterlab==4.2.2",
-  "ipykernel==6.29.5",
   "pre-commit==3.7.1",
   "ruff==0.4.8",
 ]

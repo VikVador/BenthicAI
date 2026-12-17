@@ -23,7 +23,12 @@ if __name__ == "__main__":
     results = Path(args.results)
 
     test = pd.read_csv(results / "predictions_test.csv")
-    assert not test.duplicated(["model", "trait", "modality", "station"]).any(), "A station is predicted twice in the test folds"
+    assert not test.duplicated([
+        "model",
+        "trait",
+        "modality",
+        "station",
+    ]).any(), "A station is predicted twice in the test folds"
     table = metrics_table(test)
     table.to_csv(results / "metrics_test.csv", index=False)
 
@@ -32,7 +37,13 @@ if __name__ == "__main__":
     for outer, frame in validation.groupby("outer"):
         per_outer.append(metrics_table(frame).assign(outer=outer))
     per_outer = pd.concat(per_outer)
-    summary = per_outer.groupby(["model", "trait"], sort=False).agg(r2=("r2", "mean"), r2_outer_std=("r2", "std"), rmse=("rmse", "mean"), sd=("sd", "mean")).reset_index()
+    summary = (
+        per_outer.groupby(["model", "trait"], sort=False)
+        .agg(
+            r2=("r2", "mean"), r2_outer_std=("r2", "std"), rmse=("rmse", "mean"), sd=("sd", "mean")
+        )
+        .reset_index()
+    )
     summary.to_csv(results / "metrics_validation.csv", index=False)
 
     pd.set_option("display.width", 200)
